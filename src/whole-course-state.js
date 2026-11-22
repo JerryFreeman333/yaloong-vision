@@ -1,9 +1,10 @@
 import {WHOLE_CHAPTERS} from './whole-course-content.js';
 
 const VERSION = 'BPX-WHOLE.2';
-const STORAGE_KEY = 'bpx.whole-course.v1';
+export const STORAGE_KEY = 'bpx.whole-course.v1';
 const ids = WHOLE_CHAPTERS.map(chapter => chapter.id);
 const maxBytes = 300_000;
+const recoveryKey = STORAGE_KEY + '.recovery';
 let unsaved;
 
 const validDate = value => typeof value === 'string' && value.length === 24 &&
@@ -40,7 +41,7 @@ function validCourse(course) {
     ids.every(id => validProgress(id,course.chapters?.[id]?.history,course.chapters?.[id]?.complete)) &&
     (course.signedAt === null || isFinished(course));
 }
-function parseCourse(raw) {
+export function parseCourse(raw) {
   if (typeof raw !== 'string' || raw.length > maxBytes) return null;
   try {
     let course = JSON.parse(raw);
@@ -58,27 +59,62 @@ function parseCourse(raw) {
   } catch { return null; }
 }
 
-export function readCourse() {
-  if (unsaved) return parseCourse(unsaved.raw);
-  try { return parseCourse(localStorage.getItem(STORAGE_KEY)); }
-  catch { return null; }
+export const identity = course => course ? course.id + '/' + course.revision : null;
+
+function readRecovery() {
+  if (unsaved) return unsaved;
+  try {
+    const backup = JSON.parse(sessionStorage.getItem(recoveryKey));
+    if (backup && parseCourse(backup.raw)) unsaved = {...backup, scope:'session'};
+  } catch { /* Browser policies may disable both stores. */ }
+  return unsaved;
 }
 
-const identity = course => course ? course.id + '/' + course.revision : null;
+function clearRecovery() {
+  unsaved = undefined;
+  try { sessionStorage.removeItem(recoveryKey); } catch { /* Optional store. */ }
+}
+
+export function readCourse() {
+  let primary;
+  const backup = readRecovery();
+  try { primary = parseCourse(localStorage.getItem(STORAGE_KEY)); }
+  catch { return backup ? parseCourse(backup.raw) : null; }
+  if (backup && (backup.base === identity(primary) || (backup.base === undefined && !primary))) {
+    return parseCourse(backup.raw);
+  }
+  if (backup) clearRecovery();
+  return primary;
+}
+
+export function recoveryNotice() {
+  const backup = readRecovery();
+  if (!backup) return '';
+  return backup.scope === 'session'
+    ? '进度暂存于本标签页，刷新可续做。关闭前请下载进度草稿，重开后选择「导入进度草稿」。'
+    : '浏览器无法保存进度。刷新或关闭前请下载进度草稿，重开后选择「导入进度草稿」。';
+}
+
 export function saveCourse(course, replacing = null) {
   if (!validCourse(course)) return false;
   const revision = course.revision + 1;
   const updatedAt = new Date().toISOString();
   const raw = JSON.stringify({...course, revision, updatedAt});
+  const backup = readRecovery();
   let base;
   try {
     base = identity(parseCourse(localStorage.getItem(STORAGE_KEY)));
-    const retry = unsaved?.id === course.id && (unsaved.base === base || (unsaved.base === undefined && base === null));
+    const retry = backup && (backup.base === base || (backup.base === undefined && base === null)) &&
+      [identity(course),identity(replacing)].includes(identity(parseCourse(backup.raw)));
     if (base && base !== identity(course) && base !== identity(replacing) && !retry) return false;
     localStorage.setItem(STORAGE_KEY,raw);
-    unsaved = undefined;
+    clearRecovery();
   } catch {
-    unsaved = {id:course.id, raw, base};
+    unsaved = {raw, base:base === undefined ? backup?.base : base, scope:'memory'};
+    try {
+      sessionStorage.setItem(recoveryKey,JSON.stringify(unsaved));
+      unsaved.scope = 'session';
+    } catch { /* The visible download button remains available. */ }
     course.revision = revision;
     course.updatedAt = updatedAt;
     return false;
@@ -120,14 +156,35 @@ export function courseReportText(course) {
   lines.push('', '装配结果　四腿及提手已上机，电池已沿槽入座并锁合。');
   return lines.join('\n');
 }
-export function downloadCourseReport(course) {
-  const text = courseReportText(course);
-  if (!text) return false;
-  const url = URL.createObjectURL(new Blob(['\uFEFF',text],{type:'text/plain;charset=utf-8'}));
+function download(text,type,name) {
+  const url = URL.createObjectURL(new Blob([text],{type}));
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'BPX-整机装配记录-' + course.id + '.txt';
+  link.download = name;
   link.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
   return true;
+}
+
+export function downloadCourseReport(course) {
+  const text = courseReportText(course);
+  return !!text && download('\uFEFF'+text,'text/plain;charset=utf-8','BPX-整机装配记录-'+course.id+'.txt');
+}
+
+export function matchesCatalog(course, catalog) {
+  return catalog.every(({id,steps})=>{
+    const history = course.chapters[id].history;
+    let index = 0;
+    for (const step of steps) {
+      const remaining = new Set(step.kind === 'part' ? step.roots : [null]);
+      while (remaining.size && index < history.length) {
+        if (!remaining.delete(history[index++])) return false;
+      }
+    }
+    return index === history.length;
+  });
+}
+
+export function downloadDraft(course) {
+  return validCourse(course) && download(JSON.stringify(course),'application/json','BPX-整机进度草稿.json');
 }

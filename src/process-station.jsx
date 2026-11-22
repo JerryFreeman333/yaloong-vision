@@ -138,11 +138,11 @@ export function ProcessStation({lesson,mode,student,draw,next,onReported}){
   function choose(value){I(value);view.current?.post('select',{id:value});}
   function again(){const fresh=newProcessAttempt(lesson,{mode,student});setA(fresh);saveProcessAttempt(lesson,fresh);I(null);S(null);H(0);F(null);B(false);L(0);T(0);setTool('');W({sourceId:null,targetId:null});}
   const demo=mode==='demo';
-  return <><div className="ps-workgrid"><ProcessView key={a.id} ref={view} lesson={lesson} attempt={a} onStatus={snapshot=>{S(snapshot);if(snapshot?.cause==='init')B(false);}} onSelect={cadPick}/>
+  return <><div className="ps-workgrid"><ProcessView key={a.id} ref={view} lesson={lesson} attempt={a} onStatus={snapshot=>{S(snapshot);if(snapshot?.cause==='init')B(false);}} onSelect={cadPick} onDrawing={()=>draw(lesson.page)}/>
     <aside className="ps-card"><div className="ps-cap"><span>{modes[mode]}</span><span>说明书 · 第 {lesson.page} 页</span></div><h2>{steps[a.stage]}</h2>
       {storeError&&<p className="wc-notice">本机存储暂时不可写，完成后请下载工单。</p>}
       {flash&&<p role="status" className={flash.ok?'ps-good':'wc-notice'}>{flash.message}</p>}
-      <fieldset className="ps-actions" disabled={busy}><div aria-live="polite">{busy&&<small>夹具正在执行…</small>}</div>
+      <fieldset className="ps-actions" disabled={busy||(!status&&a.stage!=='result')}><div aria-live="polite">{busy&&<small>夹具正在执行…</small>}</div>
       {demo&&!a.submittedAt&&<button disabled={!status||blocked} className="ps-demo ps-wide" onClick={()=>{const cmd=demoChoice(lesson,a);if(cmd?.id)choose(cmd.id);if(lesson.screw&&['preload','commit'].includes(cmd?.type)){cmd.tool='hex';setTool('hex');}if(cmd?.type==='commit'&&status?.wire){cmd.sourceId=status.wire.sourceId;cmd.targetId=status.wire.targetId;W({sourceId:cmd.sourceId,targetId:cmd.targetId});}act(cmd);}}>演示下一动作 <ArrowRight size={15}/></button>}
       {['kit','method'].includes(a.stage)?<Prep key={a.stage+a.id} q={lesson[a.stage]} a={a} act={act}/>:a.stage==='operate'?<Operate {...{lesson,a,status,id,choose,wire,wirePick,tool,setTool,lateral,setLateral:L,tilt,setTilt:T,act,blocked,rollback}}/>:
       a.stage==='result'?<Results {...{a,lesson,act,next,again}}/>:<Inspection {...{a,lesson,act}}/>}

@@ -1,7 +1,7 @@
 {
   "sources": {
-    "bpx": "dec1c47a8802b8a2951f44088a69bf9d98d9a919646b3ac1887ed5bb09ab5f74",
-    "wrist": "9240e57c16ae8a72c01411a69f74cb4b46c5451ecb13b2ac2b186cd45abd5854"
+    "bpx": "5de2e5a7528eac7424a656cc0e32223c92a9120009c62e7aa9d3965cbba15469",
+    "wrist": "30d7b0423b799ecb377a15feef039e61dde6d214dcc0faebd762cf41119eb7d0"
   },
   "python": {
     "version": "3.14.10",
@@ -56,10 +56,10 @@
     "barlow-condensed-latin-700-normal.woff2": 1,
     "fasteners.js": 1,
     "focus.js": 1,
-    "gallery-return.css": 1,
-    "gallery-return.js": 1,
     "gallery.css": 1,
     "gallery.js": 1,
+    "graphics-recovery.css": 1,
+    "graphics-recovery.js": 1,
     "ibm-plex-mono-latin-500-normal.woff": 1,
     "ibm-plex-mono-latin-500-normal.woff2": 1,
     "jsx-runtime.css": 1,

@@ -1,3 +1,4 @@
+import {failureMessage} from './graphics-failure.js';
 import * as T from 'three';
 import {bench,onWalkingSurface} from './bench.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -970,4 +971,17 @@ async function boot() {
   }
   requestAnimationFrame(loop);
 }
-boot().catch(error=>{const message='无法打开仿真模型。'+error.message;console.error(error);ui.error(message);reportCourseFailure(message);});
+boot().catch(error=>{
+  console.error(error);
+  const message=failureMessage(error);
+  ui.error(message);
+  reportCourseFailure(message);
+  const feature=new URLSearchParams(location.search).get('feature');
+  const page=['battery','collision'].includes(feature)?26:feature==='joint'?9:6;
+  const drawing=document.querySelector('#startup-drawing');
+  drawing.href='./training/whole/p'+String(page).padStart(2,'0')+'.webp';
+  drawing.textContent='查看本地工艺图 · 第 '+page+' 页';
+  document.querySelector('#startup-retry').onclick=()=>location.reload();
+  document.querySelector('#startup-resources').hidden=false;
+  document.querySelector('aside')?.setAttribute('inert','');
+});

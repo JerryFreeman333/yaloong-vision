@@ -7,8 +7,13 @@ function send(type, payload) {
   window.parent.postMessage({channel,type,...payload}, location.origin);
 }
 export function reportCourseFailure(message) {
-  if (embeddedCourse) send('error', {message});
-  if (embeddedStation) send('station-error',{code:'load',message});
+  if (!embeddedCourse && !embeddedStation) return;
+  const notify=()=>send(embeddedStation?'station-error':'error',{code:'load',message});
+  notify();
+  window.addEventListener('message', event=>{
+    if (event.origin===location.origin && event.source===window.parent &&
+        event.data?.channel===channel && event.data.type==='hello') notify();
+  });
 }
 
 export function connectCourse({procedures, state, restore, busy, step, select, focus, view, rollback}) {

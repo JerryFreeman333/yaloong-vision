@@ -1,3 +1,4 @@
+@import './graphics-recovery.css';
 :root {
   color-scheme: light;
   font-family: Inter, "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
@@ -233,3 +234,5 @@ progress::-moz-progress-bar { background: #d06643; }
 .training-launch small {display:block;margin-top:4px;color:#d2ded8;font-size:12px}
 .training-launch:hover,.training-launch:focus-visible {background:#304e47}
 .guide-original-title {margin:0 0 8px;font-size:14px}
+
+#startup-resources{margin:0}

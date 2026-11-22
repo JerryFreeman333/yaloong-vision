@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {WHOLE_CHAPTERS} from '../src/whole-course-content.js';
 import {buildProcessCatalog} from '../src/process-catalog.js';
 import {
-  applyProgress,canFinish,canOpenChapter,courseReportText,isFinished,newCourse,
+  applyProgress,canFinish,canOpenChapter,courseReportText,isFinished,matchesCatalog,newCourse,
   nextChapter,readCourse,saveCourse,signCourse,
 } from '../src/whole-course-state.js';
 
@@ -19,6 +19,10 @@ const histories = Object.fromEntries(catalog.map(c=>[c.id,c.steps.flatMap(s=>s.k
 const key='bpx.whole-course.v1';
 const course=newCourse();
 assert.equal(readCourse(),null);
+assert.ok(matchesCatalog(course,catalog));
+const wrongPart = structuredClone(course);
+wrongPart.chapters.frame.history = ['unknown-cad-occurrence'];
+assert.equal(matchesCatalog(wrongPart,catalog),false);
 assert.equal(nextChapter(course),'frame');
 assert.equal(applyProgress(course,'battery',histories.battery,true),false);
 assert.equal(signCourse(course,'学员'),false);

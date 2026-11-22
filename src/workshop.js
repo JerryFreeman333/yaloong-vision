@@ -1,3 +1,4 @@
+import {createRenderer} from './graphics-failure.js';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -250,7 +251,7 @@ function makeOutlines(scene,renderer){
 
 export function createWorkshop(canvas) {
   RectAreaLightUniformsLib.init();
-  const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'});
+  const renderer=createRenderer(T.WebGLRenderer,{canvas,antialias:true,alpha:false,powerPreference:'high-performance'});
   const gl=renderer.getContext(),debugRenderer=gl.getExtension('WEBGL_debug_renderer_info');
   const backend=debugRenderer?gl.getParameter(debugRenderer.UNMASKED_RENDERER_WEBGL):'';
   const software=/swiftshader|llvmpipe|software rasterizer/i.test(backend);

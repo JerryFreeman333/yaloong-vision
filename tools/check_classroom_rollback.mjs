@@ -145,10 +145,15 @@ try {
       await frame.locator('#next-step').click();
     }
     if (phase < 2) await waitCount(phase + 1);
+    // The simulator finishes its animation before the parent saves the order under its cross-tab lock.
+    const expected = Math.min(phase + 1, 2);
+    await page.waitForFunction(n =>
+      JSON.parse(localStorage.getItem('bpx.whole-course.v1'))?.chapters.frame.history.length === n,
+    expected);
     const record = await getRecord('bpx.whole-course.v1');
     if (!phase) wholeID = record.id;
     assert.equal(record.id, wholeID);
-    assert.equal(record.chapters.frame.history.length, Math.min(phase + 1, 2));
+    assert.equal(record.chapters.frame.history.length, expected);
   }
 
   async function station(phase) {

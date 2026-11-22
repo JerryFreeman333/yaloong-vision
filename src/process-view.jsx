@@ -1,8 +1,9 @@
+import {GraphicsRecovery} from './graphics-recovery.jsx';
 import React,{forwardRef,useEffect,useImperativeHandle,useRef,useState} from 'react';
 import {Box,Focus,RotateCcw} from 'lucide-react';
 
 const channel='bpx-whole-v1';
-export const ProcessView=forwardRef(function ProcessView({lesson,attempt,onStatus,onSelect},ref){
+export const ProcessView=forwardRef(function ProcessView({lesson,attempt,onStatus,onSelect,onDrawing},ref){
   const frame=useRef(null),latest=useRef(null),requests=useRef(new Map());
   const [version,reload]=useState(0),[error,setError]=useState(''),[ready,setReady]=useState(false);
   latest.current={attempt,onStatus,onSelect};
@@ -40,7 +41,7 @@ export const ProcessView=forwardRef(function ProcessView({lesson,attempt,onStatu
       if(m.type==='station-progress'){
         setReady(true);setError('');latest.current.onStatus(m);
       }
-      if(m.type==='station-error'&&!m.requestId&&!connected)setError(m.message||'工位创建失败');
+      if(m.type==='station-error'&&!m.requestId&&!connected){clearTimeout(timer);setError(m.message||'工位创建失败');}
       if(m.type==='station-error'||m.type==='station-progress'){
         const done=requests.current.get(m.requestId);
         if(done){requests.current.delete(m.requestId);done({...m,ok:m.type==='station-progress'});}
@@ -53,6 +54,6 @@ export const ProcessView=forwardRef(function ProcessView({lesson,attempt,onStatu
       for(const done of requests.current.values())done({ok:false,message:'已离开工位。',cancelled:true});requests.current.clear();};
   },[lesson,version]);
   return <section className="ps-model"><header><span><i/> {lesson.leg?({LF:'左前腿',LR:'左后腿',RF:'右前腿',RR:'右后腿'}[lesson.leg]):'整机'}装配工位</span><small>3D CAD</small></header>
-    <div className="ps-canvas"><iframe ref={frame} key={version} title="工序三维装配工位" src="./simulator.html?feature=process-station" allowFullScreen/>{!ready&&<div className="wc-veil" role="status">{error||'正在准备当前工序的零件与夹具…'}{error&&<button onClick={()=>reload(n=>n+1)}>重新加载</button>}</div>}</div>
+    <div className="ps-canvas"><iframe ref={frame} key={version} title="工序三维装配工位" src="./simulator.html?feature=process-station" allowFullScreen/>{!ready&&<div className="wc-veil" role="status">{error?<GraphicsRecovery message={error} onDrawing={onDrawing} onRetry={()=>reload(n=>n+1)}/>:'正在准备当前工序的零件与夹具…'}</div>}</div>
     <footer><div><button onClick={()=>post('view',{view:'iso'})}><Box size={14}/>全件</button><button onClick={()=>post('focus')}><Focus size={14}/>操作部位</button><button onClick={()=>post('view',{view:'side'})}>侧视</button></div><button onClick={()=>reload(n=>n+1)} title="按已完成的操作重载"><RotateCcw size={13}/>重载工位</button></footer></section>;
 });

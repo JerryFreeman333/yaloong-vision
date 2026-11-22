@@ -29,87 +29,9 @@
  const html=entryTemplate.replaceAll(/\[\[icon:([\w-]+)\]\]/g,(_,name)=>`<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`)
    .replace('__SPRITE__',()=>sprite).replace('__STYLE__',()=>css).replace('__BUNDLE__',()=>bundled.outputFiles[0].text.replace(/<\/script/gi,'<\\/script'))
    .replace('</head>',()=>`<script type="text/plain" id="notices">Three.js\n${threeLicense}\nLucide\n${iconLicense}\nTeardown\n${teardownLicense}\nMachine Shop 01 — Sergej Majboroda / Poly Haven (CC0).\nMetal Plate 02 — Rob Tuytel / Poly Haven (CC0).</script></head>`);
---- a/src/index.html
-+++ b/src/index.html
-@@ -16,7 +16,7 @@
-         <button id="mode-course" aria-pressed="false">[[icon:book-open]]装配实训</button>
-         <button id="mode-teardown" aria-pressed="false">[[icon:boxes]]零件拆装</button>
-       </div>
--      <div class="top-actions"><a class="gallery-return" href="./index.html#gallery">[[icon:arrow-left]]<span>返回图库</span></a><div class="online" role="status"><i></i><span id="status">初始化</span></div><span class="vline"></span><button class="references-button" id="references-open" aria-label="查看建模参考照片" title="查看建模参考照片">[[icon:images]]<span>参考图</span></button></div>
-+      <div class="top-actions"><a class="gallery-return" href="__RETURN_URL__" aria-label="__RETURN_LABEL__">[[icon:arrow-left]]<span>__RETURN_LABEL__</span></a><div class="online" role="status"><i></i><span id="status">初始化</span></div><span class="vline"></span><button class="references-button" id="references-open" aria-label="查看建模参考照片" title="查看建模参考照片">[[icon:images]]<span>参考图</span></button></div>
-     </header>
-     <main class="workspace">
-       <section class="simulation" aria-label="机械臂虚拟工作台">
-@@ -70,7 +70,7 @@
-           </div>
-           <div id="parts-list" class="parts-list" role="group" aria-label="选择零件"></div>
-         </section>
--        <div class="panel-foot"><span><i></i><b id="control-mode">手动模式</b></span><button id="export" class="export-button" title="导出当前姿态的三维模型">[[icon:download]] GLB</button></div>
-+        <div class="panel-foot"><span><i></i><b id="control-mode">手动模式</b></span>__MODEL_EXPORT_BUTTON__</div>
-       </aside>
-     </main>
-     <footer class="footer"><span><i></i> 本地仿真 <b>/</b> WEBGL 2</span><span>AX-25 <b>/</b> KINEMATICS <b>·</b> 01</span></footer>
---- a/src/main.js
-+++ b/src/main.js
-@@ -128,7 +128,7 @@
-     byId('part-detail').hidden=!enabled;
-     byId('mode-motion').setAttribute('aria-pressed',String(!enabled));
-     byId('mode-teardown').setAttribute('aria-pressed',String(enabled));
--    byId('export').title=enabled?'导出当前拆装状态的三维模型':'导出当前姿态的三维模型';
-+    if (!__CLASSROOM__) byId('export').title=enabled?'导出当前拆装状态的三维模型':'导出当前姿态的三维模型';
-     document.querySelector('.inspector').scrollTop=0;
-     byId('toast').hidden=true;
-     status();view.dirty();
-@@ -174,7 +174,7 @@
-   };
-   document.addEventListener('fullscreenchange',fullscreenState);
-   byId('photo').onclick=()=>{view.savePNG();notify('已生成渲染图');};
--  byId('export').onclick=async()=>{
-+  if (!__CLASSROOM__) byId('export').onclick=async()=>{
-     state.running=false;status();byId('export').disabled=true;
-     try{await view.saveGLB(inspector.materialForExport);notify('三维模型已导出');}catch(error){console.error(error);notify('模型导出失败');}finally{byId('export').disabled=false;}
-   };
---- a/src/viewport.js
-+++ b/src/viewport.js
-@@ -13,6 +13,12 @@
- import { useAreaShadow } from './soft-shadow.js';
-
- const direction={perspective:[.51,.213,.835],front:[1,0,0],back:[-1,0,0],wrist:[-1,0,0],left:[0,0,1],right:[0,0,-1]};
-+async function saveGLB(arm,materialForExport,download) {
-+  const copy=arm.root.clone(true);copy.scale.setScalar(.001);copy.name='AX-25 / reference reconstruction';copy.userData={sourceUnits:'millimetres',calibration:'estimated from four photographs',cableState:'posed snapshot'};
-+  if(materialForExport)copy.traverse(node=>{if(node.isMesh)node.material=materialForExport(node.material);});
-+  const data=await new GLTFExporter().parseAsync(copy,{binary:true,trs:true,maxTextureSize:1024});download(new Blob([data],{type:'model/gltf-binary'}),'AX-25.glb');
-+}
-+
- export async function createViewport(host) {
-   useAreaShadow();
-   const renderer=new T.WebGLRenderer({antialias:true,alpha:false,powerPreference:'high-performance'});
-@@ -145,12 +151,7 @@
-   function download(blob,filename) {
-     const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=filename;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
-   }
--  async function saveGLB(materialForExport) {
--    const copy=arm.root.clone(true);copy.scale.setScalar(.001);copy.name='AX-25 / reference reconstruction';copy.userData={sourceUnits:'millimetres',calibration:'estimated from four photographs',cableState:'posed snapshot'};
--    if(materialForExport)copy.traverse(node=>{if(node.isMesh)node.material=materialForExport(node.material);});
--    const data=await new GLTFExporter().parseAsync(copy,{binary:true,trs:true,maxTextureSize:1024});download(new Blob([data],{type:'model/gltf-binary'}),'AX-25.glb');
--  }
-   function savePNG(){draw(true);renderer.domElement.toBlob(blob=>{if(blob)download(blob,'AX-25-render.png');},'image/png');}
-   draw(true);
--  return {arm,part,trace,scene,key,renderer,controls,draw,setView,setInspectionCamera,saveGLB,savePNG,dirty:()=>{dirty=true;},getCamera:()=>camera};
-+  return {arm,part,trace,scene,key,renderer,controls,draw,setView,setInspectionCamera,saveGLB:__CLASSROOM__ ? undefined : materialForExport => saveGLB(arm,materialForExport,download),savePNG,dirty:()=>{dirty=true;},getCamera:()=>camera};
- }
---- a/src/course-doc.css
-+++ b/src/course-doc.css
-@@ -1,5 +1,5 @@
- .teaching .view-title,.teaching .viewport-actions,.teaching .viewport-lower,.teaching .panel-foot,.teaching #references-open,.teaching .top-actions .vline{display:none}
--html[data-entry=course] .gallery-return{display:none}
-+html[data-entry=course]:not([data-classroom]) .gallery-return{display:none}
- #course-from-parts{margin-top:10px}
- .course-doc-body canvas{display:block;width:100%;height:auto}
- .course-doc-body figure{margin:0}
 --- a/qa/course-browser.mjs
 +++ b/qa/course-browser.mjs
-@@ -1,14 +1,18 @@
+@@ -1,14 +1,19 @@
  import assert from 'node:assert/strict';
  import {existsSync} from 'node:fs';
 -import {copyFile, mkdtemp, readFile, rm} from 'node:fs/promises';
@@ -124,6 +46,7 @@
  const artifact = path.resolve(process.argv[2]);
 -const screenshot = process.argv[3] && path.resolve(process.argv[3]);
 +const classroom = process.argv.includes('--classroom');
++const requestedViewport = {width:Number(process.env.QA_WIDTH || 1280), height:Number(process.env.QA_HEIGHT || 800)};
 +const screenshotArg = process.argv.slice(3).find(arg => !arg.startsWith('--'));
 +const screenshot = screenshotArg && path.resolve(screenshotArg);
 +const reportDir = process.env.WRIST_QA_REPORT_DIR;
@@ -131,7 +54,16 @@
  const folder = await mkdtemp(path.join(tmpdir(), 'wt01-offline-'));
  const isolated = path.join(folder, path.basename(artifact));
  const localChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-@@ -56,6 +60,23 @@
+@@ -42,7 +47,7 @@
+     executablePath, headless: true,
+     args: ['--enable-unsafe-swiftshader', '--disable-background-timer-throttling', '--disable-renderer-backgrounding']
+   });
+-  const context = await browser.newContext({offline: true, viewport: {width: 1280, height: 800}, acceptDownloads: true});
++  const context = await browser.newContext({offline: true, viewport: requestedViewport, acceptDownloads: true});
+   const page = await context.newPage();
+   const offlineUrl = pathToFileURL(isolated).href;
+   const errors = [];
+@@ -56,6 +61,23 @@
    const started = Date.now();
    await page.goto(offlineUrl);
    await page.waitForSelector('body[data-ready="true"]', {timeout: 90000});
@@ -155,7 +87,7 @@
    const loadSeconds = (Date.now() - started) / 1000;
    const key = k => page.locator('[data-wc-key="' + k + '"]');
    const press = async (...keys) => {for (const k of keys) await key(k).click();};
-@@ -106,6 +127,12 @@
+@@ -106,6 +128,12 @@
    await press('save-student');
    await setParts();
    await press('face-mount', 'orientation-forward', 'confirm');
@@ -168,7 +100,7 @@
    await press('depth-1', 'depth-2', 'depth-3', 'confirm');
    await current('逐孔紧固');
    await press('selectHole-3', 'place', 'tool-pliers', 'tighten');
-@@ -141,6 +168,7 @@
+@@ -141,6 +169,7 @@
    assert.equal(await page.locator('.wc-results h3').innerText(), '考核通过');
    assert.match(await page.locator('.wc-mark').innerText(), /90\s*\/\s*100/);
    const [download] = await Promise.all([page.waitForEvent('download'), key('export-complete').click()]);
@@ -176,7 +108,7 @@
    const content = await readFile(await download.path(), 'utf8');
    assert.match(download.suggestedFilename(), /^WT-01-.+\.html$/);
    const parsed = await page.evaluate(html => {
-@@ -162,7 +190,7 @@
+@@ -162,7 +191,7 @@
    assert.equal(await page.locator('#motion-panel').isVisible(), true);
    await page.locator('#mode-teardown').click();
    await page.locator('#part-action').click();
@@ -185,3 +117,633 @@
    await page.locator('#course-from-parts').click();
    await current('对正与就位');
    await press('mode-exam');
+--- /dev/null
++++ b/qa/course-recovery.mjs
+@@ -0,0 +1,206 @@
++import assert from 'node:assert/strict';
++import {existsSync} from 'node:fs';
++import {mkdtemp, readFile, rm} from 'node:fs/promises';
++import http from 'node:http';
++import {tmpdir} from 'node:os';
++import path from 'node:path';
++import {chromium} from 'playwright-core';
++import {act, newAttempt} from '../src/course-rules.js';
++
++if (!process.argv[2]) throw new Error('Usage: node qa/course-recovery.mjs <standalone wrist course.html>');
++const html = await readFile(process.argv[2]);
++const server = http.createServer((req, res) => {
++  if (req.url !== '/wrist/') return res.writeHead(404).end();
++  res.writeHead(200, {'Content-Type':'text/html;charset=utf-8'}).end(html);
++});
++await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
++const url = 'http://127.0.0.1:' + server.address().port + '/wrist/';
++const origin = new URL(url).origin;
++const prefix = 'axis-lab/wt01/1/';
++const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
++const options = {
++  executablePath:process.env.CHROMIUM_PATH || (existsSync(chrome) ? chrome : undefined),
++  headless:true, args:['--enable-unsafe-swiftshader']
++};
++const profile = await mkdtemp(path.join(tmpdir(),'wt01-cold-open-'));
++const errors = [];
++let browser, persistent;
++
++const key = (p, id) => p.locator('[data-wc-key="' + id + '"]');
++const press = async (p, ...ids) => { for (const id of ids) await key(p,id).click(); };
++async function open(context) {
++  const p = await context.newPage();
++  p.setDefaultTimeout(12000);
++  p.on('pageerror', e => errors.push(e.message));
++  await p.goto(url);
++  await p.locator('body[data-ready="true"]').waitFor({timeout:60000});
++  return p;
++}
++async function expectMode(p, mode, heading) {
++  await p.locator('[data-wc-key="mode-' + mode + '"][aria-pressed=true]').waitFor();
++  await p.getByRole('heading',{name:heading,exact:true}).waitFor();
++}
++const record = (p, mode) => p.evaluate(k => JSON.parse(localStorage.getItem(k)),prefix+mode);
++async function kit(p) {
++  await press(p,'part-servo');
++  await key(p,'count').selectOption('4');
++  await press(p,'confirm');
++}
++async function manage(p) {
++  if (!(await key(p,'student-input').isVisible())) await press(p,'manage');
++}
++async function download(p) {
++  await manage(p);
++  const [file] = await Promise.all([p.waitForEvent('download'),key(p,'backup-draft').click()]);
++  assert.match(file.suggestedFilename(),/\.json$/i);
++  const data = await readFile(await file.path());
++  const draft = JSON.parse(data);
++  assert.equal(draft.format,'axis-lab/wt01/draft');
++  assert.equal(draft.version,1);
++  return {attempt:draft.attempt,data};
++}
++async function importFile(p,data) {
++  await manage(p);
++  const [chooser] = await Promise.all([p.waitForEvent('filechooser'),key(p,'import-draft').click()]);
++  await chooser.setFiles({name:'WT-01.json',mimeType:'application/json',buffer:data});
++}
++function failWrites(scope) {
++  const write = Storage.prototype.setItem;
++  Storage.prototype.setItem = function (key,value) {
++    if (scope === 'both' || this === window.localStorage) {
++      throw new DOMException('write denied for QA','QuotaExceededError');
++    }
++    return write.call(this,key,value);
++  };
++}
++
++try {
++  // A true browser restart clears tab-only state while retaining the student's local profile.
++  persistent = await chromium.launchPersistentContext(profile, options);
++  let p = await open(persistent);
++  await press(p,'hint','mode-exam');
++  await kit(p);
++  const initial = await record(p,'exam');
++  const practice = await record(p,'practice');
++  await p.close();
++  await persistent.close();
++  persistent = await chromium.launchPersistentContext(profile,options);
++  p = await open(persistent);
++  await expectMode(p,'exam','基准与朝向');
++  assert.equal((await record(p,'exam')).id,initial.id);
++  await press(p,'mode-practice');
++  await expectMode(p,'practice','读图备料');
++  assert.deepEqual((await record(p,'practice')).hints,practice.hints);
++  await press(p,'mode-exam');
++  await expectMode(p,'exam','基准与朝向');
++  await persistent.close();
++  persistent = undefined;
++  console.log('PASS · Restarting Chrome preserves the active exam and the independent practice record.');
++
++  browser = await chromium.launch(options);
++  // Mimic the two unwrapped records left by the previous course, without a durable mode marker.
++  const exam = newAttempt('exam','旧版考核');
++  for (const [action,value] of [['part','servo'],['count',4],['confirm']]) assert.ok(act(exam,action,value));
++  const legacy = await browser.newContext({storageState:{cookies:[],origins:[{origin,localStorage:[
++    {name:prefix+'practice',value:JSON.stringify(newAttempt('practice'))},
++    {name:prefix+'exam',value:JSON.stringify(exam)}
++  ]}]}});
++  p = await open(legacy);
++  await expectMode(p,'exam','基准与朝向');
++  assert.equal((await record(p,'exam')).id,exam.id);
++  await press(p,'face-mount','orientation-forward','confirm','depth-1','depth-2','depth-3','confirm');
++  for (const i of [1,2,0,3]) await press(p,'selectHole-'+i,'place','tool-hex','tighten');
++  await press(p,'confirm','prediction-output','jog','observation-fixed','confirm');
++  for (const i of [0,1,2,3]) {
++    await press(p,'selectHole-'+i,'inspect');
++    if ((await key(p,'selectHole-'+i).getAttribute('data-state'))==='placed') break;
++  }
++  await press(p,'basis-loose','diagnose','tighten','reinspect','confirm');
++  await expectMode(p,'exam','考核通过');
++  await p.close();
++  p = await open(legacy);
++  await expectMode(p,'exam','考核通过');
++  assert.equal((await record(p,'exam')).id,exam.id);
++  assert.match(await p.locator('.wc-mark').innerText(),/100\s*\/\s*100/);
++  await legacy.close();
++  console.log('PASS · Previous-format records select the meaningful exam. A completed exam reopens with the same score and ID.');
++
++  // Keep an older local snapshot while new actions can only reach the session fallback.
++  const fallback = await browser.newContext();
++  p = await open(fallback);
++  await press(p,'mode-exam');
++  await kit(p);
++  const old = await record(p,'exam');
++  await fallback.addInitScript(failWrites,'local');
++  await p.evaluate(failWrites,'local');
++  await press(p,'face-mount','orientation-forward','confirm');
++  assert.equal((await record(p,'exam')).step,old.step);
++  await press(p,'mode-practice','mode-exam');
++  await expectMode(p,'exam','对正与就位');
++  await p.reload();
++  await expectMode(p,'exam','对正与就位');
++  const recovered = await download(p);
++  assert.equal(recovered.attempt.id,old.id);
++  assert.equal(recovered.attempt.step,2);
++  assert.match(await p.locator('.wc-save').innerText(),/备份|下载/);
++  await fallback.close();
++  console.log('PASS · A failed local write leaves the old snapshot intact. The newer session draft survives mode changes and reload.');
++
++  const blocked = await browser.newContext();
++  await blocked.addInitScript(failWrites,'both');
++  p = await open(blocked);
++  await press(p,'mode-exam');
++  await kit(p);
++  await manage(p);
++  await key(p,'student-input').fill('离线续做测试');
++  await press(p,'save-student');
++  const portable = await download(p);
++  assert.equal(portable.attempt.step,1);
++  assert.equal(portable.attempt.student,'离线续做测试');
++  assert.match(await p.locator('.wc-save').innerText(),/备份|下载/);
++  await blocked.close();
++
++  const fresh = await browser.newContext();
++  p = await open(fresh);
++  await importFile(p,portable.data);
++  await expectMode(p,'exam','基准与朝向');
++  const imported = await record(p,'exam');
++  assert.equal(imported.id,portable.attempt.id);
++  assert.deepEqual(imported.events,portable.attempt.events);
++  assert.deepEqual(imported.checks,portable.attempt.checks);
++  await press(p,'face-mount','orientation-forward','confirm');
++  await expectMode(p,'exam','对正与就位');
++  const advanced = await record(p,'exam');
++  const malformed = JSON.parse(portable.data);
++  malformed.attempt.holes = [];
++  for (const data of [Buffer.from('{"format":"wrong-product","version":1}'), Buffer.from(JSON.stringify(malformed))]) {
++    await importFile(p,data);
++    await p.locator('.wc-draft-status').filter({hasText:/无效|不兼容|不支持|无法|格式|有效|错误|损坏/}).waitFor();
++    assert.deepEqual(await record(p,'exam'),advanced);
++  }
++  await press(p,'mode-practice','part-gear');
++  const other = await record(p,'practice');
++
++  for (const accept of [false,true]) {
++    const decision = p.waitForEvent('dialog').then(async dialog => {
++      assert.equal(dialog.type(),'confirm');
++      if (accept) await dialog.accept(); else await dialog.dismiss();
++    });
++    await Promise.all([decision,importFile(p,portable.data)]);
++    if (!accept) {
++      await expectMode(p,'practice','读图备料');
++      assert.deepEqual(await record(p,'exam'),advanced);
++    }
++  }
++  await expectMode(p,'exam','基准与朝向');
++  assert.equal((await record(p,'exam')).id,imported.id);
++  assert.deepEqual((await record(p,'practice')).events,other.events);
++  await fresh.close();
++  assert.deepEqual(errors,[]);
++  console.log('PASS · With both stores denied a downloaded draft resumes in a fresh profile. Invalid files and cancel preserve progress; confirm restores only its target mode.');
++} finally {
++  await persistent?.close();
++  await browser?.close();
++  await new Promise(resolve => server.close(resolve));
++  await rm(profile,{recursive:true,force:true});
++}
+--- a/src/course-doc.css
++++ b/src/course-doc.css
+@@ -1,5 +1,5 @@
+ .teaching .view-title,.teaching .viewport-actions,.teaching .viewport-lower,.teaching .panel-foot,.teaching #references-open,.teaching .top-actions .vline{display:none}
+-html[data-entry=course] .gallery-return{display:none}
++html[data-entry=course]:not([data-classroom]) .gallery-return{display:none}
+ #course-from-parts{margin-top:10px}
+ .course-doc-body canvas{display:block;width:100%;height:auto}
+ .course-doc-body figure{margin:0}
+--- /dev/null
++++ b/src/course-drafts.js
+@@ -0,0 +1,84 @@
++import {restoreAttempt} from './course-rules.js';
++
++export const prefix = 'axis-lab/wt01/1/';
++const format = 'axis-lab/wt01/draft';
++
++function read(area, key) {
++  try {return window[area].getItem(prefix + key);} catch {return null;}
++}
++
++function write(area, key, value) {
++  try {
++    if (value === null) window[area].removeItem(prefix + key);
++    else window[area].setItem(prefix + key, value);
++    return true;
++  } catch {return false;}
++}
++
++function decode(raw, mode) {
++  try {return restoreAttempt(JSON.parse(raw), mode);} catch {return null;}
++}
++
++function activity(s) {
++  return s.savedAt || Date.parse(s.events.at(-1)?.at || s.startedAt);
++}
++
++export function hasProgress(s) {
++  return s && (s.step > 0 || s.student.length > 0 || s.events.length > 0);
++}
++
++export function createDraftStore() {
++  const pending = new Map();
++  function existing(mode) {
++    if (pending.has(mode)) return pending.get(mode);
++    const durable = decode(read('localStorage', mode), mode);
++    const backup = decode(read('sessionStorage', 'backup/' + mode), mode);
++    if (backup && (!durable || activity(backup) >= activity(durable))) return backup;
++    return durable;
++  }
++  function openingMode() {
++    const records = ['practice', 'exam'].map(existing).filter(Boolean);
++    for (const area of ['sessionStorage', 'localStorage']) {
++      const chosen = read(area, 'mode');
++      if (records.some(s => s.mode === chosen)) return chosen;
++    }
++    // RC2 only kept its mode flag in the old tab. Prefer actual student work over an idle starter.
++    const worked = records.filter(hasProgress);
++    return (worked.length ? worked : records).sort((a,b) => activity(b) - activity(a))[0]?.mode || 'practice';
++  }
++  function save(s) {
++    s.savedAt = Math.max(Date.now(), (s.savedAt || 0) + 1);
++    const json = JSON.stringify(s);
++    write('sessionStorage', 'mode', s.mode);
++    if (write('localStorage', s.mode, json)) {
++      write('localStorage', 'mode', s.mode);
++      write('sessionStorage', 'backup/' + s.mode, null);
++      pending.delete(s.mode);
++      return 'local';
++    }
++    pending.set(s.mode, s);
++    return write('sessionStorage', 'backup/' + s.mode, json) ? 'session' : 'memory';
++  }
++  return {existing, openingMode, save};
++}
++
++export function downloadDraft(s) {
++  const data = JSON.stringify({format, version:1, attempt:s});
++  const url = URL.createObjectURL(new Blob([data], {type:'application/json;charset=utf-8'}));
++  const link = document.createElement('a');
++  link.href = url;
++  link.download = 'WT-01-' + (s.mode === 'exam' ? '考核' : '练习') + '-续做草稿-' + s.id + '.json';
++  document.body.append(link);
++  link.click();
++  link.remove();
++  setTimeout(() => URL.revokeObjectURL(url), 60000);
++}
++
++export async function readDraft(file) {
++  const data = JSON.parse(await file.text());
++  const result = data?.format === format && data?.version === 1 && restoreAttempt(data.attempt);
++  if (!result) throw new Error('工单草稿格式或版本不匹配');
++  // Files carry the source device's clock. The importing browser supplies its own save time.
++  delete result.savedAt;
++  return result;
++}
+--- a/src/course-panel.js
++++ b/src/course-panel.js
+@@ -37,7 +37,7 @@
+   return group;
+ }
+
+-export function createCoursePanel({panel,bar,overlay,onAction,onMode,onNew,onExport,onView,onDemo,onReference}) {
++export function createCoursePanel({panel,bar,overlay,onAction,onMode,onNew,onExport,onBackup,onImport,onView,onDemo,onReference}) {
+   panel.classList.add('course-console');
+   bar.classList.add('course-strip');
+   overlay.classList.add('course-hud');
+@@ -221,6 +221,14 @@
+     details.append(row);
+     if (confirmNew) details.append(el('p','wc-warning','开启新工单将替换本模式当前现场。可以先导出记录。'));
+     details.append(actions);
++    const files=el('input');
++    files.type='file';
++    files.accept='.json,application/json';
++    files.hidden=true;
++    files.onchange=() => {if (files.files[0]) onImport(files.files[0]);};
++    const backups=el('div','wc-row');
++    backups.append(button('下载续做草稿','backup-draft',onBackup),button('导入续做草稿','import-draft',() => files.click()),files);
++    details.append(backups);
+     if (confirmNew) details.append(button('保留当前工单','cancel-new',() => {confirmNew=false;render(state,meta);},'wc-link'));
+     return details;
+   }
+@@ -276,8 +284,22 @@
+       body.append(results());
+     }
+     body.append(manage());
+-    const persistence = el('small',meta.saved === false?'wc-save wc-save-warn':'wc-save', meta.saved === false?'本机存档不可用，请导出记录。':'进度保存在当前浏览器');
+-    body.append(persistence);
++    if (meta.notice) {
++      const notice=el('p','wc-draft-status',meta.notice);
++      notice.setAttribute('role','status');
++      body.append(notice);
++    }
++    if (meta.storage === 'local') {
++      body.append(el('small','wc-save','进度保存在当前浏览器'));
++    } else {
++      const warning=el('div','wc-save wc-save-warn');
++      warning.setAttribute('role','status');
++      warning.append(el('span','',meta.storage === 'session'
++        ? '本机保存失败，草稿暂存在当前标签。关闭前请下载草稿，下次从工单管理导入。'
++        : '浏览器保存失败，刷新或关闭会丢失本次进度。请下载草稿，下次从工单管理导入。'),
++        button('下载当前草稿','quick-backup-draft',onBackup,'wc-link'));
++      body.prepend(warning);
++    }
+     panel.append(body);
+
+     const progress = el('ol','wc-progress');
+--- a/src/course-rules.js
++++ b/src/course-rules.js
+@@ -322,3 +322,36 @@
+     errorCount: s.events.filter(row => row.result === '待纠正').length
+   };
+ }
++
++// Both browser records and portable drafts use the same versioned attempt shape.
++export function restoreAttempt(s, expectedMode) {
++  if (!s || !['practice','exam'].includes(s.mode) || (expectedMode && expectedMode !== s.mode)) return null;
++  const integer = (value, low, high) => Number.isInteger(value) && value >= low && value <= high;
++  const text = value => typeof value === 'string';
++  const date = value => text(value) && Number.isFinite(Date.parse(value));
++  const four = (values, valid) => Array.isArray(values) && values.length === 4 && values.every(valid);
++  const holeState = value => ['empty','placed','tight'].includes(value);
++  if (!Object.entries(versions).every(([key, value]) => s.versions?.[key] === value) ||
++      !text(s.id) || !/^[a-z\d_-]{1,128}$/i.test(s.id) || !text(s.student) || s.student.length > 80 ||
++      !integer(s.step,0,6) || !date(s.startedAt) || (s.step === 6 ? !date(s.finishedAt) : s.finishedAt !== null) ||
++      !integer(s.depth,0,3) || (s.count !== null && !integer(s.count,0,99)) ||
++      !four(s.holes,holeState) || !four(s.inspected, value => value === null || holeState(value)) ||
++      (s.selectedHole !== null && !isHole(s.selectedHole)) ||
++      (s.step >= 5 ? !isHole(s.defectHole) : s.defectHole !== null) ||
++      !Object.entries(captions).every(([key, choices]) => s[key] === null || (text(s[key]) && Object.hasOwn(choices,s[key]))) ||
++      !['jogged','diagnosed','repaired','rechecked'].every(key => typeof s[key] === 'boolean') ||
++      !Array.isArray(s.hints) || s.hints.length !== 6 || !s.hints.every(n => integer(n,0,3)) ||
++      !text(s.feedback) || !['info','success','error'].includes(s.feedbackKind)) return null;
++
++  if (!s.checks || typeof s.checks !== 'object' || Array.isArray(s.checks) ||
++      !Object.entries(s.checks).every(([key, row]) => Object.hasOwn(rubric,key) && row &&
++        typeof row.first === 'boolean' && typeof row.final === 'boolean' &&
++        text(row.firstEvidence) && text(row.finalEvidence) && Number.isSafeInteger(row.attempts) && row.attempts >= 1 &&
++        (row.needsCorrection === undefined || typeof row.needsCorrection === 'boolean')) ||
++      !Array.isArray(s.events) || !s.events.every(e => e && date(e.at) && integer(e.step,0,5) &&
++        text(e.action) && text(e.detail) && text(e.result))) return null;
++  const result = Object.fromEntries(Object.keys(newAttempt(s.mode)).map(key => [key,s[key]]));
++  result.versions = {...versions};
++  if (Number.isSafeInteger(s.savedAt) && s.savedAt > 0) result.savedAt = s.savedAt;
++  return result;
++}
+--- a/src/course.js
++++ b/src/course.js
+@@ -1,29 +1,11 @@
++import {createDraftStore, downloadDraft, hasProgress, prefix, readDraft} from './course-drafts.js';
+ import {act, newAttempt, reportFor, STEPS} from './course-rules.js';
+ import {createCoursePanel} from './course-panel.js';
+ import {createCourseStage} from './course-stage.js';
+ import {createCourseReferences} from './course-reference.js';
+
+-const prefix='axis-lab/wt01/1/';
+ const modeNames={practice:'引导练习',exam:'独立考核'};
+ const byId=id=>document.getElementById(id);
+-
+-function restore(raw, defaults) {
+-  if(!raw)return null;
+-  try {
+-    const s=JSON.parse(raw);
+-    const four=(array,valid)=>Array.isArray(array) && array.length===4 && array.every(valid);
+-    const versionOK=Object.entries(defaults.versions).every(([key,value])=>s.versions?.[key]===value);
+-    if(!versionOK || s.mode!==defaults.mode || typeof s.id!=='string' || !Number.isInteger(s.step) || s.step<0 || s.step>6)return null;
+-    if(!four(s.holes,v=>['empty','placed','tight'].includes(v)) ||
+-      !four(s.inspected,v=>[null,'placed','tight'].includes(v)) ||
+-      !Array.isArray(s.hints) || s.hints.length!==6 || !s.hints.every(v=>Number.isInteger(v)&&v>=0&&v<=3))return null;
+-    if(!s.checks || typeof s.checks!=='object' || Array.isArray(s.checks) ||
+-      !Object.values(s.checks).every(v=>v && typeof v.first==='boolean' && typeof v.final==='boolean') ||
+-      !Array.isArray(s.events) || !s.events.every(v=>v && typeof v.detail==='string' && Number.isInteger(v.step)) ||
+-      typeof s.student!=='string' || !Number.isInteger(s.depth) || s.depth<0 || s.depth>3)return null;
+-    return Object.fromEntries(Object.keys(defaults).map(key=>[key,s[key]??defaults[key]]));
+-  } catch {return null;}
+-}
+
+ // Construct the downloaded document with text nodes so a learner's identifier stays plain text.
+ function exportReport(state) {
+@@ -62,25 +44,36 @@
+ }
+
+ export function createCourse(view) {
+-  const attempts=new Map();
+-  let active=false,stage,state,currentView='assembly',saved=true;
+-  let mode='practice';
+-  try {if(sessionStorage.getItem(prefix+'mode')==='exam')mode='exam';}catch{}
++  const drafts=createDraftStore();
++  let active=false,stage,state,currentView='assembly',storage='local',notice='';
++  let mode=drafts.openingMode();
+   function load(mode,student='') {
+-    const fresh=newAttempt(mode,student);
+-    try {return restore(localStorage.getItem(prefix+mode),fresh)||attempts.get(mode)||fresh;}
+-    catch{return attempts.get(mode)||fresh;}
++    return drafts.existing(mode) || newAttempt(mode,student);
+   }
+-  function save(){
+-    attempts.set(state.mode,state);
+-    try {localStorage.setItem(prefix+state.mode,JSON.stringify(state));saved=true;}catch{saved=false;}
+-  }
++  function save(){storage=drafts.save(state);}
+   function render(){
+     stage.sync(state);
+-    panel.render(state,{view:currentView,saved});
++    panel.render(state,{view:currentView,storage,notice});
++  }
++  async function importDraft(file) {
++    let next;
++    try { next=await readDraft(file); }
++    catch {
++      notice='无法导入。请选择本课程下载的 JSON 续做草稿。';
++      render();
++      return;
++    }
++    if (!active) return;
++    const target=next.mode===mode ? state : drafts.existing(next.mode);
++    if (hasProgress(target) && !window.confirm('将用所选草稿替换「'+modeNames[next.mode]+'」当前工单。继续导入？')) return;
++    mode=next.mode;
++    state=next;
++    notice='已导入'+modeNames[mode]+'草稿。';
++    resetCamera();save();render();
+   }
+   function action(action,value){
+     if(!active || !act(state,action,value))return;
++    notice='';
+     if(action==='jog' && state.jogged)stage.jog();
+     save();render();
+   }
+@@ -89,7 +82,7 @@
+     mode=next;
+     const student=state.student;
+     state=load(mode,student);
+-    try {sessionStorage.setItem(prefix+'mode',mode);}catch{}
++    notice='';
+     resetCamera();save();render();
+   }
+   function resetCamera(){currentView='assembly';stage.setView(currentView);}
+@@ -97,16 +90,17 @@
+   const panel=createCoursePanel({
+     panel:byId('course-panel'),bar:byId('course-bar'),overlay:byId('course-overlay'),
+     onAction:action,onMode:setMode,
+-    onNew(student){state=newAttempt(mode,student);resetCamera();save();render();},
++    onNew(student){notice='';state=newAttempt(mode,student);resetCamera();save();render();},
+     onExport(){exportReport(state);},
++    onBackup(){downloadDraft(state);},onImport:importDraft,
+     onView(name){currentView=name;stage.setView(name);action('view',name);render();},
+     onDemo(){if(mode==='practice'){action('demo');references.open(true);}},
+     onReference(){action('reference');references.open(false);}
+   });
+   window.addEventListener('storage',e=>{
+     if(active && e.key===prefix+mode && e.newValue){
+-      const updated=restore(e.newValue,newAttempt(mode));
+-      if(updated){state=updated;attempts.set(mode,state);render();}
++      const updated=drafts.existing(mode);
++      if(updated){state=updated;render();}
+     }
+   });
+   return {
+--- a/src/index.html
++++ b/src/index.html
+@@ -16,7 +16,7 @@
+         <button id="mode-course" aria-pressed="false">[[icon:book-open]]装配实训</button>
+         <button id="mode-teardown" aria-pressed="false">[[icon:boxes]]零件拆装</button>
+       </div>
+-      <div class="top-actions"><a class="gallery-return" href="./index.html#gallery">[[icon:arrow-left]]<span>返回图库</span></a><div class="online" role="status"><i></i><span id="status">初始化</span></div><span class="vline"></span><button class="references-button" id="references-open" aria-label="查看建模参考照片" title="查看建模参考照片">[[icon:images]]<span>参考图</span></button></div>
++      <div class="top-actions"><a class="gallery-return" href="__RETURN_URL__" aria-label="__RETURN_LABEL__">[[icon:arrow-left]]<span>__RETURN_LABEL__</span></a><div class="online" role="status"><i></i><span id="status">初始化</span></div><span class="vline"></span><button class="references-button" id="references-open" aria-label="查看建模参考照片" title="查看建模参考照片">[[icon:images]]<span>参考图</span></button></div>
+     </header>
+     <main class="workspace">
+       <section class="simulation" aria-label="机械臂虚拟工作台">
+@@ -70,7 +70,7 @@
+           </div>
+           <div id="parts-list" class="parts-list" role="group" aria-label="选择零件"></div>
+         </section>
+-        <div class="panel-foot"><span><i></i><b id="control-mode">手动模式</b></span><button id="export" class="export-button" title="导出当前姿态的三维模型">[[icon:download]] GLB</button></div>
++        <div class="panel-foot"><span><i></i><b id="control-mode">手动模式</b></span>__MODEL_EXPORT_BUTTON__</div>
+       </aside>
+     </main>
+     <footer class="footer"><span><i></i> 本地仿真 <b>/</b> WEBGL 2</span><span>AX-25 <b>/</b> KINEMATICS <b>·</b> 01</span></footer>
+--- a/src/main.js
++++ b/src/main.js
+@@ -3,6 +3,7 @@
+ import { attachInverse, contactOpening, duration, gripTime, locations, phaseAt, placeTime, safeChange, sample, stock } from './motion.js';
+ import { createViewport } from './viewport.js';
+ import { createCourse } from './course.js';
++import { createCourseReferences } from './course-reference.js';
+ import { createPartInspector } from './part-inspector.js';
+ import front from '../assets/ref-front.webp';
+ import back from '../assets/ref-rear.webp';
+@@ -128,7 +129,7 @@
+     byId('part-detail').hidden=!enabled;
+     byId('mode-motion').setAttribute('aria-pressed',String(!enabled));
+     byId('mode-teardown').setAttribute('aria-pressed',String(enabled));
+-    byId('export').title=enabled?'导出当前拆装状态的三维模型':'导出当前姿态的三维模型';
++    if (!__CLASSROOM__) byId('export').title=enabled?'导出当前拆装状态的三维模型':'导出当前姿态的三维模型';
+     document.querySelector('.inspector').scrollTop=0;
+     byId('toast').hidden=true;
+     status();view.dirty();
+@@ -174,7 +175,7 @@
+   };
+   document.addEventListener('fullscreenchange',fullscreenState);
+   byId('photo').onclick=()=>{view.savePNG();notify('已生成渲染图');};
+-  byId('export').onclick=async()=>{
++  if (!__CLASSROOM__) byId('export').onclick=async()=>{
+     state.running=false;status();byId('export').disabled=true;
+     try{await view.saveGLB(inspector.materialForExport);notify('三维模型已导出');}catch(error){console.error(error);notify('模型导出失败');}finally{byId('export').disabled=false;}
+   };
+@@ -218,4 +219,27 @@
+   requestAnimationFrame(frame);
+ }
+
+-start().catch(error=>{console.error(error);byId('loading').innerHTML='<span>无法启动三维视图。请启用浏览器的 WebGL 2 与硬件加速后重新打开。</span>';byId('status').textContent='未启动';document.body.dataset.ready='error';});
++start().catch(error=>{
++  console.error(error);
++  const graphics=error?.code==='webgl';
++  byId('status').textContent=graphics?'图形未就绪':'模型未就绪';
++  document.body.dataset.ready='error';
++  // Present the reference and 2D animation independently of the 3D work order.
++  const references=createCourseReferences(byId('course-reference'));
++  const panel=byId('loading');
++  panel.hidden=false;
++  panel.classList.add('startup-failure');
++  panel.setAttribute('role','alert');
++  panel.innerHTML='<strong></strong><p></p><div><button type="button" data-read>查看腕部工艺卡</button><button type="button" data-demo>观看就位图解</button><button type="button" data-retry>重试三维工位</button></div>';
++  panel.querySelector('strong').textContent=graphics?'WebGL 2 三维视图未能启动':'腕部模型或课程数据未能载入';
++  panel.querySelector('p').textContent=graphics?
++    '在校方指定的 Edge 或 Chrome 设置中搜索“图形加速”，开启后重启浏览器，再用同一地址进入。设置受管时请联系机房教师。':
++    '请重试。若仍无法载入，请联系教师检查课件是否完整。';
++  panel.querySelector('[data-read]').onclick=()=>references.open(false);
++  panel.querySelector('[data-demo]').onclick=()=>references.open(true);
++  panel.querySelector('[data-retry]').onclick=()=>location.reload();
++  const back=document.querySelector('.gallery-return').cloneNode(true);
++  back.textContent=back.getAttribute('aria-label');
++  panel.querySelector('div').append(back);
++  document.querySelector('.inspector')?.setAttribute('inert','');
++});
+--- a/src/style.css
++++ b/src/style.css
+@@ -75,3 +75,5 @@
+ .gallery-return:hover,.gallery-return:focus-visible{border-color:var(--lime);color:var(--lime)}
+ @media(max-width:600px){.gallery-return{padding:0 7px;font-size:12px}.topbar .brand span{display:none}}
+ @media(max-width:390px){.topbar{padding-inline:8px;gap:6px}.gallery-return{gap:3px}}
++
++.loading.startup-failure{position:absolute;inset:0;z-index:10;transform:none;max-width:none;overflow:auto;display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:12px;padding:18px;color:#f4f5ef;background:#26332ef5;text-align:center}.startup-failure strong{font-size:18px}.startup-failure p{margin:0;max-width:34em;font-size:14px;line-height:1.6}.startup-failure>div{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}.startup-failure button,.startup-failure a{display:inline-block;padding:7px 10px;border:1px solid #a1b1a6;border-radius:4px;background:#f1f4ef;color:#20332a;text-decoration:none;font:inherit;cursor:pointer}
+--- a/src/viewport.js
++++ b/src/viewport.js
+@@ -13,9 +13,20 @@
+ import { useAreaShadow } from './soft-shadow.js';
+
+ const direction={perspective:[.51,.213,.835],front:[1,0,0],back:[-1,0,0],wrist:[-1,0,0],left:[0,0,1],right:[0,0,-1]};
++async function saveGLB(arm,materialForExport,download) {
++  const copy=arm.root.clone(true);copy.scale.setScalar(.001);copy.name='AX-25 / reference reconstruction';copy.userData={sourceUnits:'millimetres',calibration:'estimated from four photographs',cableState:'posed snapshot'};
++  if(materialForExport)copy.traverse(node=>{if(node.isMesh)node.material=materialForExport(node.material);});
++  const data=await new GLTFExporter().parseAsync(copy,{binary:true,trs:true,maxTextureSize:1024});download(new Blob([data],{type:'model/gltf-binary'}),'AX-25.glb');
++}
++
+ export async function createViewport(host) {
+   useAreaShadow();
+-  const renderer=new T.WebGLRenderer({antialias:true,alpha:false,powerPreference:'high-performance'});
++  let renderer;
++  try {
++    renderer=new T.WebGLRenderer({antialias:true,alpha:false,powerPreference:'high-performance'});
++  } catch (cause) {
++    throw Object.assign(new Error('WebGL 2 初始化失败', {cause}), {code:'webgl'});
++  }
+   renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.75));
+   renderer.shadowMap.enabled=true; renderer.shadowMap.type=T.PCFSoftShadowMap;
+   renderer.outputColorSpace=T.SRGBColorSpace; renderer.toneMapping=T.ACESFilmicToneMapping; renderer.toneMappingExposure=1.07;
+@@ -145,12 +156,7 @@
+   function download(blob,filename) {
+     const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=filename;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+   }
+-  async function saveGLB(materialForExport) {
+-    const copy=arm.root.clone(true);copy.scale.setScalar(.001);copy.name='AX-25 / reference reconstruction';copy.userData={sourceUnits:'millimetres',calibration:'estimated from four photographs',cableState:'posed snapshot'};
+-    if(materialForExport)copy.traverse(node=>{if(node.isMesh)node.material=materialForExport(node.material);});
+-    const data=await new GLTFExporter().parseAsync(copy,{binary:true,trs:true,maxTextureSize:1024});download(new Blob([data],{type:'model/gltf-binary'}),'AX-25.glb');
+-  }
+   function savePNG(){draw(true);renderer.domElement.toBlob(blob=>{if(blob)download(blob,'AX-25-render.png');},'image/png');}
+   draw(true);
+-  return {arm,part,trace,scene,key,renderer,controls,draw,setView,setInspectionCamera,saveGLB,savePNG,dirty:()=>{dirty=true;},getCamera:()=>camera};
++  return {arm,part,trace,scene,key,renderer,controls,draw,setView,setInspectionCamera,saveGLB:__CLASSROOM__ ? undefined : materialForExport => saveGLB(arm,materialForExport,download),savePNG,dirty:()=>{dirty=true;},getCamera:()=>camera};
+ }

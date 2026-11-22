@@ -1,3 +1,4 @@
+import {createRenderer} from './graphics-failure.js';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -174,7 +175,7 @@ export async function createKneeView(host, {onHole, onPart} = {}) {
       mesh.castShadow = mesh.receiveShadow = true;
     }
   }
-  const renderer = new THREE.WebGLRenderer({alpha:true, antialias:true, powerPreference:'low-power'});
+  const renderer = createRenderer(THREE.WebGLRenderer,{alpha:true, antialias:true, powerPreference:'low-power'});
   renderer.setClearColor(0x000000, 0);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;

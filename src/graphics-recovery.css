@@ -1,0 +1,4 @@
+.graphics-recovery {width:min(100%,38rem);margin:auto;padding:12px;text-align:center;font-size:14px;line-height:1.6}
+.graphics-recovery p {margin:0 0 12px;color:inherit}
+.graphics-recovery>div {display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+.graphics-recovery button,.graphics-recovery a {display:inline-block;padding:7px 10px;border:1px solid #acbcb0;border-radius:5px;background:#eef4ee;color:#233c31;font:inherit;text-decoration:none;cursor:pointer}

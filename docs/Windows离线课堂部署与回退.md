@@ -13,10 +13,12 @@
 ## 学生记录与回退
 
 - 进度保存在同一台机器、同一账号的浏览器配置中。固定使用上述地址，保留浏览器网站数据。原先以本地 HTML 文件、其他端口或公共站点上课的记录属于各自的浏览器来源。换平台前先导出可留存的工单。
+- 从 RC3 开始，腕部会打开上次的练习或考核，两种模式分别保留工单。BPX 整机在同一浏览器的两个标签页打开时，提交和撤销会同步。
+- BPX 整机及腕部提示「暂存在当前标签」时，可在同一标签刷新续做。关闭前，在整机页底部点「下载进度草稿」，或在腕部「工单管理」中点「下载续做草稿」。若浏览器同时禁止两种存储，请在刷新前下载。重开后在对应课程导入 JSON 草稿，核对工单编号及当前工序。教师收取的装配记录和成绩工单仍用课程中的导出按钮生成。
 - 更新前用当前稳定版保存半成品和已交检工单，记下工单编号、工序及紧固数量，并导出一份可读记录。关闭旧服务，把新包完整解压至新的版本目录，再切换快捷方式。请保留稳定版的 ZIP、校验值、目录和验收记录。
 - 新版打开后先核对原工单编号，继续一个操作，关闭再打开核对增量。若启动失败、工位无法操作或进度异常，先保存可导出的工单，关闭新版服务，将快捷方式切回上版 BAT，保留同一浏览器配置和端口，检查新增操作和已交检记录。
 - 首个课堂候选版可以用留存的课件做数据兼容演练。正式形成上一稳定版后，使用同一机器上两份真实发行目录演练。后续改变记录格式时，先提供可恢复的备份和迁移，再进行机房更新。
-- 学生独立 Windows 账号分别保存进度。共享账号按学校流程导出、交接、清理浏览器数据。清理前由教师核对下载的工单。导出文件用于提交，跨设备继续操作需另行安排。
+- 学生独立 Windows 账号分别保存进度。共享账号按学校流程导出、交接、清理浏览器数据。清理前由教师核对下载的工单，需要续做时另存该生的 JSON 草稿。
 
 ## 启动与显示故障
 
@@ -27,8 +29,9 @@
 | CL02 另一版本在运行 | 先保存操作，关闭原启动窗口，再启动所需版本。 |
 | CL03 固定端口被占用或不可用 | IT 用 `netstat -ano` 确认 5318 的监听进程和校方端口策略，恢复端口后重试。 |
 | CL04 浏览器打开失败 | 保留启动窗口，把显示的地址复制到校方指定浏览器。 |
-| 课程打开但工位画面异常 | 确认完整解压，检查 Edge 的 `edge://gpu` 或 Chrome 的 `chrome://gpu`，记录 WebGL、图形加速与驱动信息。 |
-| 重新打开看不到原工单 | 核对电脑、Windows 账号、浏览器配置、普通窗口、网址及腕部练习／考核模式。 |
+| 工位提示 WebGL 2 未能启动 | 可先打开 BPX 本地工艺图或腕部工艺卡、就位图解。三维操作和考核需要 WebGL 2。用校方指定浏览器检查图形加速和驱动，恢复后重试三维工位。若设置要求重启浏览器，先保存工单，再从原地址进入。 |
+| 工位提示模型或课程数据未能载入 | 点击「重试三维工位」。仍失败时核对整包校验值，并在新目录重新解压。 |
+| 重新打开看不到原工单 | 核对电脑、Windows 账号、浏览器配置、普通窗口及网址。腕部可切换练习／考核查看各自工单。保存过 JSON 草稿时，在对应课程导入并核对编号。 |
 
 启动窗口和 `%TEMP%\yalong-classroom.log` 给出平台、端口和诊断信息。提交时附上版本、操作步骤和错误编号。学生工单由教师按课堂流程收取。
 
@@ -37,11 +40,11 @@
 开发机准备 Node.js 24、npm、Python 3.11 及以上版本，以及完整的腕部构建项目。下载官方嵌入式 Python 或首次填充 npm 缓存需要联网。学生机使用 ZIP 中的 Windows x64 Python。下面的命令从 BPX-Studio 目录执行。
 
 ```sh
-python3 tools/package_classroom.py build --version 2026.11.21-rc2 \
+python3 tools/package_classroom.py build --version 2026.11.22-rc3 \
   --wrist-source '../../亚龙机械臂虚仿/work' --output-dir '../课堂版发行'
 python3 tools/package_classroom.py verify \
-  '../课堂版发行/亚龙虚拟仿真-课堂版-2026.11.21-rc2-win-x64.zip' \
-  --version 2026.11.21-rc2 --sha256 7ce4c7abf0f977796573b5df5d4747f8291fad81cdd828eef824a2a44ca30761
+  '../课堂版发行/亚龙虚拟仿真-课堂版-2026.11.22-rc3-win-x64.zip' \
+  --version 2026.11.22-rc3 --sha256 9451d2c5c394238ed9e9a157ee0f6316201af19f114e13f2fadae8671ab30980
 ```
 
 - `--python-zip` 可指定已缓存的官方 Windows x64 嵌入包。打包器先核对官方包和组件哈希，在隔离目录按两份 npm 锁文件安装、构建并校验成品。构建时请使用与发行版本对应的源码和 `tools/classroom/release-lock.json`。
@@ -60,15 +63,18 @@ python3 -B '/path/to/extracted-release/launcher/serve.py' --no-browser
 
 ```sh
 node tools/check_classroom.mjs '/path/to/extracted-release'
-node tools/check_classroom_rollback.mjs '/path/to/previous/bpx/dist' '/path/to/previous/wrist.html'
+node tools/check_classroom_rollback.mjs --releases '/path/to/previous-release' '/path/to/extracted-release'
 python3 tools/check_classroom_launcher.py
 node tools/check_gallery.mjs http://127.0.0.1:5318/bpx/
 node tools/check_process_lab.mjs http://127.0.0.1:5318/bpx/
 node tools/check_knee_lab.mjs http://127.0.0.1:5318/bpx/
 node tools/check_whole_lab.mjs http://127.0.0.1:5318/bpx/
+node tools/check_whole_recovery.mjs http://127.0.0.1:5318/bpx/
+node tools/check_graphics_recovery.mjs http://127.0.0.1:5318/ disabled
+node tools/check_graphics_recovery.mjs http://127.0.0.1:5318/ retry
 ```
 
-在腕部工程的 `work` 目录可用 `node qa/course-browser.mjs '/path/to/extracted-release/site/wrist/index.html' --classroom` 验证六步工单。设置 `WRIST_QA_REPORT_DIR` 可保留两种状态的样例。
+在腕部工程的 `work` 目录可用 `node qa/course-browser.mjs '/path/to/extracted-release/site/wrist/index.html' --classroom` 验证六步工单，用 `node qa/course-recovery.mjs '/path/to/extracted-release/site/wrist/index.html'` 验证浏览器重启、旧版工单和草稿导入。设置 `WRIST_QA_REPORT_DIR` 可保留六步工单测试中的两种状态样例。
 
 在校方允许 PowerShell 脚本的 Windows x64 学生机上，IT 可运行下列脚本核对真实 BAT、捆绑解释器、重复启动和重启。另用资源管理器双击一次，记录实际选用的浏览器及三维画面。脚本测量的是服务开始响应的时间。场景启动时间从双击起算，到学生可实际操作为止。
 

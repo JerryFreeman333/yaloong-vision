@@ -64,6 +64,7 @@ async function assemble(chapter) {
     m = await waitGuide(chapter.id,++length,'next');
     if (chapter.id === 'frame' && length === 4) {
       const history = m.history,stepId = m.stepId;
+      await page.locator('.wc-cellfoot').getByText('本章已完成 4 / 41 次操作').waitFor();
       await page.reload();
       m = await waitGuide(chapter.id,length,'init');
       assert.deepEqual(m.history,history);

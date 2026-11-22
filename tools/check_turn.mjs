@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {Group,Vector3} from 'three';
 import {createDynamics} from '../src/dynamics.js';
@@ -70,7 +71,7 @@ try{
     const dir=mkdtempSync(join(tmpdir(),'bpx-turn-'));
     try{
       const file=join(dir,'trace.json');fs.writeFileSync(file,JSON.stringify(trace));
-      execFileSync(process.execPath,[new URL('check_articulation.mjs',import.meta.url).pathname,'--trace='+file],{stdio:'inherit'});
+      execFileSync(process.execPath,[fileURLToPath(new URL('check_articulation.mjs',import.meta.url)),'--trace='+file],{stdio:'inherit'});
     }finally{rmSync(dir,{recursive:true,force:true});}
   }
 }finally{solver.dispose();}

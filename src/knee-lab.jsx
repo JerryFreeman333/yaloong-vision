@@ -1,3 +1,5 @@
+import {failureMessage} from './graphics-failure.js';
+import {GraphicsRecovery} from './graphics-recovery.jsx';
 import React,{useEffect,useReducer,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {GalleryReturn} from './gallery-return.jsx';
@@ -16,7 +18,7 @@ function Toolbar() {
   return <header className="masthead"><GalleryReturn brandClass="wordmark"/>
     <span className="unit">机器狗装配实训</span><nav><a href="./assembly.html"><ArrowLeft size={16}/>整机装配课程</a></nav></header>;
 }
-function Cad({state,onHole,onPart,api,animating}) {
+function Cad({state,onHole,onPart,api,animating,onDrawing,onFailure}) {
   const host=useRef(),latest=useRef({}),[error,setError]=useState(''),[generation,reload]=useReducer(n=>n+1,0);
   latest.current={state,onHole,onPart};
   useEffect(()=>{
@@ -24,12 +26,12 @@ function Cad({state,onHole,onPart,api,animating}) {
     setError('');
     import('./knee-view.js').then(({createKneeView})=>createKneeView(host.current,{
       onHole:n=>latest.current.onHole(n),onPart:p=>latest.current.onPart(p)
-    })).then(v=>{if(!alive){v.dispose();return;}view=v;api.current=v;v.update(latest.current.state);})
-      .catch(()=>{if(alive)setError('三维模型加载失败，请检查本地模型服务和浏览器图形加速。');});
+    })).then(v=>{if(!alive){v.dispose();return;}view=v;api.current=v;v.update(latest.current.state);onFailure(false);})
+      .catch(error=>{if(alive){setError(failureMessage(error));onFailure(true);}});
     return ()=>{alive=false;view?.dispose();api.current=null;};
   },[api,generation]);
   useEffect(()=>{if(!animating)api.current?.update(state);},[state,api,animating]);
-  return <div className="cad-field"><div ref={host} className="cad-host"/>{error&&<div className="cad-error" role="alert">{error} <button onClick={reload}>重新加载模型</button></div>}</div>;
+  return <div className="cad-field"><div ref={host} className="cad-host"/>{error&&<div className="cad-error"><GraphicsRecovery message={error} onRetry={reload} onDrawing={onDrawing}/></div>}</div>;
 }
 function Intro({mode,setMode,student,setStudent,draft,onBegin,onResume,onDrawing,onDemo}) {
   return <><div className="panel-cap"><span>训练工单</span><span>BPX / K01</span></div><h2>领取工单</h2>
@@ -72,7 +74,7 @@ function Lab(){
   const [mode,setMode]=useState('practice'),[student,setStudent]=useState(draft?.student||'');
   const [pose,setPose]=useState(zeroPose),[selected,setSelected]=useState(null),[part,setPart]=useState(null);
   const [feedback,setFeedback]=useState(null),[drawing,setDrawing]=useState(null),[warning,setWarning]=useState('');
-  const [confirm,setConfirm]=useState(false);
+  const [confirm,setConfirm]=useState(false),[viewFailed,setViewFailed]=useState(false);
   const [busy,setBusy]=useState(false),motionLock=useRef(false);
   const api=useRef(null),stageArea=useRef(null),rail=useRef(null);
   const a=screen==='work'?active.current:null;
@@ -125,10 +127,10 @@ function Lab(){
       {warning&&<div className="storage-note" role="status">{warning}</div>}
       <div className="station-grid"><section className="model-card" aria-label="装配模型" ref={stageArea}>
         <div className="view-header"><div><i/> {side}装配工位 {busy&&<span role="status">· 正在执行</span>}</div><button title="全屏工位" aria-label="全屏工位" onClick={()=>{if(document.fullscreenElement)document.exitFullscreen()?.catch(()=>{});else stageArea.current?.requestFullscreen?.()?.catch(()=>{});}}><Maximize2 size={16}/></button></div>
-        <Cad state={viewState} animating={busy} onHole={n=>{if(!motionLock.current)setSelected(n);}} onPart={p=>{if(!motionLock.current)setPart(p);}} api={api}/>
+        <Cad state={viewState} animating={busy} onHole={n=>{if(!motionLock.current)setSelected(n);}} onPart={p=>{if(!motionLock.current)setPart(p);}} api={api} onDrawing={openDrawing} onFailure={setViewFailed}/>
         <div className="view-bar"><div className="camera-buttons">{[['overview','全件',Box],['part','安装面',Layers],['holes','孔位',Crosshair]].map(([key,title,Icon])=><button key={key} onClick={()=>api.current?.focus(key)}><Icon size={14}/>{title}</button>)}</div>
           <span><RotateCw size={13}/> 拖动旋转 · 滚轮缩放</span></div></section>
-        <aside className="work-card" ref={rail}>{a?<fieldset className="station-actions" disabled={busy}><Actions key={a.id} {...{a,run,selected,onSelect:setSelected,pose,setPose,onPart:setPart,feedback,openDrawing,nextDemo}} download={()=>exportAttempt(a)} onMenu={menu}/></fieldset>:<>
+        <aside className="work-card" ref={rail}>{a?<fieldset className="station-actions" disabled={busy||viewFailed&&!a.submittedAt}><Actions key={a.id} {...{a,run,selected,onSelect:setSelected,pose,setPose,onPart:setPart,feedback,openDrawing,nextDemo}} download={()=>exportAttempt(a)} onMenu={menu}/></fieldset>:<>
           <Intro {...{mode,setMode,student,setStudent,draft,onBegin:()=>{if(draft&&!draft.submittedAt)setConfirm(true);else launch(mode);},onResume:resume,onDrawing:openDrawing,onDemo:()=>launch('demo')}}/>
           {confirm&&<div className="replace" role="alert"><p>开始新工单会替换本机未交卷的草稿。</p><div className="btn-pair"><button onClick={()=>setConfirm(false)}>保留草稿</button><button onClick={()=>launch(mode)}>开始新工单</button></div></div>}</>}</aside></div>
       <nav className="process" aria-label="工艺路线"><span>工艺路线</span>{['kit','seat','fasten','inspect','done'].map((s,i)=>{
