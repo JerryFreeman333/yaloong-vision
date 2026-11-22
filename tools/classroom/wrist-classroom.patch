@@ -1,0 +1,187 @@
+--- a/build.mjs
++++ b/build.mjs
+@@ -5,19 +5,25 @@
+
+ const root=path.dirname(fileURLToPath(import.meta.url));
+ const destination=path.resolve(root,process.argv[2]||'dist/AX-25.html');
+-const [template,css,bundled,threeLicense,iconLicense,teardownLicense]=await Promise.all([
++const classroom = process.argv.includes('--classroom');
++const course = process.argv.includes('--course') || classroom;
++const [sourceTemplate,css,bundled,threeLicense,iconLicense,teardownLicense]=await Promise.all([
+   fs.readFile(path.join(root,'src/index.html'),'utf8'),Promise.all(['style.css','course-panel.css','course-doc.css'].map(name=>fs.readFile(path.join(root,'src',name),'utf8'))).then(parts=>parts.join('\n')),
+-  build({absWorkingDir:root,entryPoints:['src/main.js'],bundle:true,minify:true,format:'iife',write:false,target:['es2021'],loader:{'.webp':'dataurl'},legalComments:'inline'}),
++  build({absWorkingDir:root,entryPoints:['src/main.js'],bundle:true,minify:true,format:'iife',write:false,target:['es2021'],loader:{'.webp':'dataurl'},define:{__CLASSROOM__:String(classroom)},legalComments:'inline'}),
+   fs.readFile(path.join(root,'node_modules/three/LICENSE'),'utf8'),fs.readFile(path.join(root,'node_modules/lucide-static/LICENSE'),'utf8'),
+   fs.readFile(path.join(root,'licenses/teardown.txt'),'utf8')
+ ]);
++const template = sourceTemplate
++  .replace('__RETURN_URL__', classroom ? '../' : './index.html#gallery')
++  .replaceAll('__RETURN_LABEL__', classroom ? '返回课堂首页' : '返回图库')
++  .replace('__MODEL_EXPORT_BUTTON__', classroom ? '' : '<button id="export" class="export-button" title="导出当前姿态的三维模型">[[icon:download]] GLB</button>');
+ const symbols=[...new Set([...template.matchAll(/\[\[icon:([\w-]+)\]\]/g)].map(row=>row[1]).concat('pause','shrink'))];
+ const spriteParts=await Promise.all(symbols.map(async name=>{
+   const svg=await fs.readFile(path.join(root,`node_modules/lucide-static/icons/${name}.svg`),'utf8');
+   return `<symbol id="i-${name}" viewBox="0 0 24 24">${svg.match(/<svg\b[^>]*>([\s\S]*?)<\/svg>/)[1]}</symbol>`;
+ }));
+ const sprite=`<svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>${spriteParts.join('')}</defs></svg>`;
+-const entryTemplate=process.argv.includes('--course') ? template.replace('data-entry="motion"','data-entry="course"').replace('<title>AXIS LAB · AX-25 机械臂仿真台</title>','<title>腕部装配实训 · AXIS LAB</title>') : template;
++const entryTemplate=course ? template.replace('data-entry="motion"', classroom ? 'data-entry="course" data-classroom' : 'data-entry="course"').replace('<title>AXIS LAB · AX-25 机械臂仿真台</title>','<title>腕部装配实训 · AXIS LAB</title>') : template;
+ const html=entryTemplate.replaceAll(/\[\[icon:([\w-]+)\]\]/g,(_,name)=>`<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`)
+   .replace('__SPRITE__',()=>sprite).replace('__STYLE__',()=>css).replace('__BUNDLE__',()=>bundled.outputFiles[0].text.replace(/<\/script/gi,'<\\/script'))
+   .replace('</head>',()=>`<script type="text/plain" id="notices">Three.js\n${threeLicense}\nLucide\n${iconLicense}\nTeardown\n${teardownLicense}\nMachine Shop 01 — Sergej Majboroda / Poly Haven (CC0).\nMetal Plate 02 — Rob Tuytel / Poly Haven (CC0).</script></head>`);
+--- a/src/index.html
++++ b/src/index.html
+@@ -16,7 +16,7 @@
+         <button id="mode-course" aria-pressed="false">[[icon:book-open]]装配实训</button>
+         <button id="mode-teardown" aria-pressed="false">[[icon:boxes]]零件拆装</button>
+       </div>
+-      <div class="top-actions"><a class="gallery-return" href="./index.html#gallery">[[icon:arrow-left]]<span>返回图库</span></a><div class="online" role="status"><i></i><span id="status">初始化</span></div><span class="vline"></span><button class="references-button" id="references-open" aria-label="查看建模参考照片" title="查看建模参考照片">[[icon:images]]<span>参考图</span></button></div>
++      <div class="top-actions"><a class="gallery-return" href="__RETURN_URL__" aria-label="__RETURN_LABEL__">[[icon:arrow-left]]<span>__RETURN_LABEL__</span></a><div class="online" role="status"><i></i><span id="status">初始化</span></div><span class="vline"></span><button class="references-button" id="references-open" aria-label="查看建模参考照片" title="查看建模参考照片">[[icon:images]]<span>参考图</span></button></div>
+     </header>
+     <main class="workspace">
+       <section class="simulation" aria-label="机械臂虚拟工作台">
+@@ -70,7 +70,7 @@
+           </div>
+           <div id="parts-list" class="parts-list" role="group" aria-label="选择零件"></div>
+         </section>
+-        <div class="panel-foot"><span><i></i><b id="control-mode">手动模式</b></span><button id="export" class="export-button" title="导出当前姿态的三维模型">[[icon:download]] GLB</button></div>
++        <div class="panel-foot"><span><i></i><b id="control-mode">手动模式</b></span>__MODEL_EXPORT_BUTTON__</div>
+       </aside>
+     </main>
+     <footer class="footer"><span><i></i> 本地仿真 <b>/</b> WEBGL 2</span><span>AX-25 <b>/</b> KINEMATICS <b>·</b> 01</span></footer>
+--- a/src/main.js
++++ b/src/main.js
+@@ -128,7 +128,7 @@
+     byId('part-detail').hidden=!enabled;
+     byId('mode-motion').setAttribute('aria-pressed',String(!enabled));
+     byId('mode-teardown').setAttribute('aria-pressed',String(enabled));
+-    byId('export').title=enabled?'导出当前拆装状态的三维模型':'导出当前姿态的三维模型';
++    if (!__CLASSROOM__) byId('export').title=enabled?'导出当前拆装状态的三维模型':'导出当前姿态的三维模型';
+     document.querySelector('.inspector').scrollTop=0;
+     byId('toast').hidden=true;
+     status();view.dirty();
+@@ -174,7 +174,7 @@
+   };
+   document.addEventListener('fullscreenchange',fullscreenState);
+   byId('photo').onclick=()=>{view.savePNG();notify('已生成渲染图');};
+-  byId('export').onclick=async()=>{
++  if (!__CLASSROOM__) byId('export').onclick=async()=>{
+     state.running=false;status();byId('export').disabled=true;
+     try{await view.saveGLB(inspector.materialForExport);notify('三维模型已导出');}catch(error){console.error(error);notify('模型导出失败');}finally{byId('export').disabled=false;}
+   };
+--- a/src/viewport.js
++++ b/src/viewport.js
+@@ -13,6 +13,12 @@
+ import { useAreaShadow } from './soft-shadow.js';
+
+ const direction={perspective:[.51,.213,.835],front:[1,0,0],back:[-1,0,0],wrist:[-1,0,0],left:[0,0,1],right:[0,0,-1]};
++async function saveGLB(arm,materialForExport,download) {
++  const copy=arm.root.clone(true);copy.scale.setScalar(.001);copy.name='AX-25 / reference reconstruction';copy.userData={sourceUnits:'millimetres',calibration:'estimated from four photographs',cableState:'posed snapshot'};
++  if(materialForExport)copy.traverse(node=>{if(node.isMesh)node.material=materialForExport(node.material);});
++  const data=await new GLTFExporter().parseAsync(copy,{binary:true,trs:true,maxTextureSize:1024});download(new Blob([data],{type:'model/gltf-binary'}),'AX-25.glb');
++}
++
+ export async function createViewport(host) {
+   useAreaShadow();
+   const renderer=new T.WebGLRenderer({antialias:true,alpha:false,powerPreference:'high-performance'});
+@@ -145,12 +151,7 @@
+   function download(blob,filename) {
+     const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=filename;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+   }
+-  async function saveGLB(materialForExport) {
+-    const copy=arm.root.clone(true);copy.scale.setScalar(.001);copy.name='AX-25 / reference reconstruction';copy.userData={sourceUnits:'millimetres',calibration:'estimated from four photographs',cableState:'posed snapshot'};
+-    if(materialForExport)copy.traverse(node=>{if(node.isMesh)node.material=materialForExport(node.material);});
+-    const data=await new GLTFExporter().parseAsync(copy,{binary:true,trs:true,maxTextureSize:1024});download(new Blob([data],{type:'model/gltf-binary'}),'AX-25.glb');
+-  }
+   function savePNG(){draw(true);renderer.domElement.toBlob(blob=>{if(blob)download(blob,'AX-25-render.png');},'image/png');}
+   draw(true);
+-  return {arm,part,trace,scene,key,renderer,controls,draw,setView,setInspectionCamera,saveGLB,savePNG,dirty:()=>{dirty=true;},getCamera:()=>camera};
++  return {arm,part,trace,scene,key,renderer,controls,draw,setView,setInspectionCamera,saveGLB:__CLASSROOM__ ? undefined : materialForExport => saveGLB(arm,materialForExport,download),savePNG,dirty:()=>{dirty=true;},getCamera:()=>camera};
+ }
+--- a/src/course-doc.css
++++ b/src/course-doc.css
+@@ -1,5 +1,5 @@
+ .teaching .view-title,.teaching .viewport-actions,.teaching .viewport-lower,.teaching .panel-foot,.teaching #references-open,.teaching .top-actions .vline{display:none}
+-html[data-entry=course] .gallery-return{display:none}
++html[data-entry=course]:not([data-classroom]) .gallery-return{display:none}
+ #course-from-parts{margin-top:10px}
+ .course-doc-body canvas{display:block;width:100%;height:auto}
+ .course-doc-body figure{margin:0}
+--- a/qa/course-browser.mjs
++++ b/qa/course-browser.mjs
+@@ -1,14 +1,18 @@
+ import assert from 'node:assert/strict';
+ import {existsSync} from 'node:fs';
+-import {copyFile, mkdtemp, readFile, rm} from 'node:fs/promises';
++import {copyFile, mkdir, mkdtemp, readFile, rm} from 'node:fs/promises';
+ import {tmpdir} from 'node:os';
+ import path from 'node:path';
+ import {pathToFileURL} from 'node:url';
+ import {chromium} from 'playwright-core';
+
+-if (!process.argv[2]) throw new Error('Usage: node qa/course-browser.mjs standalone.html [preview.png]');
++if (!process.argv[2]) throw new Error('Usage: node qa/course-browser.mjs standalone.html [preview.png] [--classroom]');
+ const artifact = path.resolve(process.argv[2]);
+-const screenshot = process.argv[3] && path.resolve(process.argv[3]);
++const classroom = process.argv.includes('--classroom');
++const screenshotArg = process.argv.slice(3).find(arg => !arg.startsWith('--'));
++const screenshot = screenshotArg && path.resolve(screenshotArg);
++const reportDir = process.env.WRIST_QA_REPORT_DIR;
++if (reportDir) await mkdir(reportDir, {recursive:true});
+ const folder = await mkdtemp(path.join(tmpdir(), 'wt01-offline-'));
+ const isolated = path.join(folder, path.basename(artifact));
+ const localChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+@@ -56,6 +60,23 @@
+   const started = Date.now();
+   await page.goto(offlineUrl);
+   await page.waitForSelector('body[data-ready="true"]', {timeout: 90000});
++  const home = page.locator('.gallery-return');
++  assert.equal(await home.getAttribute('href'), classroom ? '../' : './index.html#gallery');
++  assert.equal(await page.locator('#export').count(), classroom ? 0 : 1);
++  if (classroom) {
++    assert.equal(await home.getAttribute('aria-label'), '返回课堂首页');
++    const initialViewport = page.viewportSize();
++    for (const viewport of [initialViewport, {width:1024,height:768}, {width:390,height:760}]) {
++      await page.setViewportSize(viewport);
++      assert.equal(await home.isVisible(), true);
++      await home.click({trial:true});
++      const bounds = await home.boundingBox();
++      assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= viewport.width);
++    }
++    await page.setViewportSize(initialViewport);
++    const source = await readFile(artifact, 'utf8');
++    assert.doesNotMatch(source, /GLTFExporter|AX-25\.glb/);
++  }
+   const loadSeconds = (Date.now() - started) / 1000;
+   const key = k => page.locator('[data-wc-key="' + k + '"]');
+   const press = async (...keys) => {for (const k of keys) await key(k).click();};
+@@ -106,6 +127,12 @@
+   await press('save-student');
+   await setParts();
+   await press('face-mount', 'orientation-forward', 'confirm');
++  if (!(await key('export').isVisible())) await press('manage');
++  const [partial] = await Promise.all([page.waitForEvent('download'), key('export').click()]);
++  const partialReport = await readFile(await partial.path(), 'utf8');
++  assert.match(partialReport, /进行中/);
++  assert.match(partialReport, /尚未提交/);
++  if (reportDir) await partial.saveAs(path.join(reportDir, '腕部工单-进行中.html'));
+   await press('depth-1', 'depth-2', 'depth-3', 'confirm');
+   await current('逐孔紧固');
+   await press('selectHole-3', 'place', 'tool-pliers', 'tighten');
+@@ -141,6 +168,7 @@
+   assert.equal(await page.locator('.wc-results h3').innerText(), '考核通过');
+   assert.match(await page.locator('.wc-mark').innerText(), /90\s*\/\s*100/);
+   const [download] = await Promise.all([page.waitForEvent('download'), key('export-complete').click()]);
++  if (reportDir) await download.saveAs(path.join(reportDir, '腕部工单-考核通过.html'));
+   const content = await readFile(await download.path(), 'utf8');
+   assert.match(download.suggestedFilename(), /^WT-01-.+\.html$/);
+   const parsed = await page.evaluate(html => {
+@@ -162,7 +190,7 @@
+   assert.equal(await page.locator('#motion-panel').isVisible(), true);
+   await page.locator('#mode-teardown').click();
+   await page.locator('#part-action').click();
+-  assert.equal(await page.locator('#detached-count').innerText(), '1');
++  await page.locator('#detached-count').filter({hasText: /^1$/}).waitFor();
+   await page.locator('#course-from-parts').click();
+   await current('对正与就位');
+   await press('mode-exam');

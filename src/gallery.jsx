@@ -166,7 +166,12 @@ function App() {
   const togglePlayback=()=>{setPlaying(!playing);save(playbackKey,!playing);};
   return <>
     <header className="site-header"><div className="wrap mast"><a className="brand-link" href="#top" aria-label="BPX Studio 项目概览"><Wordmark/></a>
-      <nav aria-label="主导航"><a className="nav-gallery" href="#gallery"><LayoutGrid size={14}/>功能图库</a><a id="nav-sim" className="nav-sim" href="./simulator.html" onClick={e=>enter(e.currentTarget.id)}>进入仿真<ArrowUpRight size={15}/></a></nav>
+      <nav aria-label="主导航">
+        {import.meta.env.MODE === 'classroom'
+          ? <a className="nav-gallery" href="../"><ChevronLeft size={14}/>返回课堂首页</a>
+          : <a className="nav-gallery" href="#gallery"><LayoutGrid size={14}/>功能图库</a>}
+        <a id="nav-sim" className="nav-sim" href="./simulator.html" onClick={e=>enter(e.currentTarget.id)}>进入仿真<ArrowUpRight size={15}/></a>
+      </nav>
     </div></header>
     <main id="top" className="wrap">
       <Hero onEnter={enter} onPreview={openPreview}/>

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#213d3b">
+  <link rel="icon" href="data:,">
+  <title>亚龙虚拟仿真 · 离线实训课堂</title>
+  <style>
+    :root { color-scheme: light; font: 16px/1.65 "Microsoft YaHei", "PingFang SC", sans-serif; color: #193633; background: #f5f5ef; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    .wrap { max-width: 1160px; margin: 0 auto; padding-inline: clamp(18px, 5vw, 64px); }
+    header { background: #213d3b; color: #fff; }
+    header .wrap { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 17px; }
+    header strong { font-size: 1.08rem; letter-spacing: .08em; }
+    header span { color: #d2dfdb; font-size: .8rem; overflow-wrap: anywhere; }
+    h1, h2, p { margin: 0; }
+    h1 { margin-top: clamp(32px, 6vh, 68px); font-size: clamp(2rem, 3.8vw, 3rem); line-height: 1.3; letter-spacing: -.045em; }
+    .intro { color: #485b56; margin: 9px 0 25px; }
+    nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+    .course { display: flex; flex-direction: column; color: inherit; text-decoration: none; background: white; border: 1px solid #c9d2cc; border-radius: 8px; overflow: hidden; }
+    .course:hover, .course:focus-visible { border-color: #2b6c64; box-shadow: 0 3px 12px #29483b1c; }
+    .course:focus-visible { outline: 3px solid #297b70; outline-offset: 4px; }
+    .photo { display: grid; place-items: center; height: clamp(155px, 24vh, 230px); margin: 16px 16px 0; background-color: #f3f5f2; border-radius: 4px; }
+    .wrist .photo { background-color: #f1eee7; }
+    .photo img { width: 100%; height: 100%; max-height: clamp(155px, 24vh, 230px); object-fit: contain; mix-blend-mode: multiply; padding: 12px; }
+    .detail { display: flex; flex: 1; flex-direction: column; align-items: flex-start; padding: 20px 24px 24px; }
+    h2 { font-size: clamp(1.25rem, 2.1vw, 1.6rem); line-height: 1.45; }
+    .detail p { color: #4c6058; margin: 8px 0 20px; }
+    .action { display: inline-flex; align-items: center; gap: 12px; margin-top: auto; font-weight: 600; font-size: .94rem; border-bottom: 2px solid #bb5938; padding-bottom: 3px; }
+    aside { border-top: 1px solid #ccd3cd; padding: 14px 0 30px; margin-top: 25px; color: #4c6058; font-size: .9rem; }
+    @media (max-width: 640px) { nav { grid-template-columns: 1fr; gap: 16px; } .detail { padding: 16px 20px 20px; } }
+  </style>
+</head>
+<body>
+  <header><div class="wrap"><strong>亚龙虚拟仿真</strong><span>课堂版 {{VERSION}}</span></div></header>
+  <main class="wrap">
+    <h1>离线实训课堂</h1>
+    <p class="intro">选择今天的课程，进入工位开始或继续实训。</p>
+    <nav aria-label="选择实训课程">
+      <a class="course" href="./bpx/" aria-labelledby="bpx-title">
+        <div class="photo"><img src="./bpx/gallery/hero-iso.webp" alt=""></div>
+        <div class="detail">
+          <h2 id="bpx-title">BPX 机器狗实训</h2>
+          <p>对照工艺图搭建底框、拼装四腿，检查整机运动与装配结果。</p>
+          <span class="action">进入功能图库 <span aria-hidden="true">→</span></span>
+        </div>
+      </a>
+      <a class="course wrist" href="./wrist/" aria-labelledby="wrist-title">
+        <div class="photo"><img src="./wrist-preview.webp" alt=""></div>
+        <div class="detail">
+          <h2 id="wrist-title">AX-25 腕部装配实训</h2>
+          <p>从读图备料到腕部定位、逐孔紧固和功能点动，交检后导出工单。</p>
+          <span class="action">进入腕部工位 <span aria-hidden="true">→</span></span>
+        </div>
+      </a>
+    </nav>
+    <aside>进度保存在本机浏览器中。下次请使用同一台电脑、账号和浏览器继续；下课前请按教师要求导出工单。</aside>
+  </main>
+</body>
+</html>
