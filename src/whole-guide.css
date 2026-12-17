@@ -31,3 +31,18 @@
 .bench-pin::before {content:'';position:absolute;left:calc(50% - 3px);top:calc(100% + 9px);width:8px;height:8px;border:1px solid #172820;border-radius:50%;background:#ffc6a5}
 .bench-place {background:#214d3feb;border-color:#91edbb}
 .bench-place::before,.bench-place::after {background:#91edbb}
+.assembly-tray-controls{pointer-events:auto;display:flex;align-items:center;gap:4px;max-width:100%;background:#fffffff2;border:1px solid #a6b5ad;border-radius:6px;padding:4px;box-shadow:0 2px 8px #162a2526}
+.assembly-tray-controls[hidden]{display:none}
+.assembly-tray-controls select,.assembly-tray-controls button{font:500 12px/1.4 system-ui,sans-serif;min-height:29px;color:#203b32}
+.assembly-tray-controls select{max-width:min(155px,43vw);border:0;background:transparent}
+.assembly-tray-controls button{border:1px solid #a9bcb0;border-radius:4px;background:#edf4ee;padding:2px 8px;white-space:nowrap}
+
+.scene-controls:has(.assembly-tray-controls:not([hidden])){flex-wrap:wrap;row-gap:5px}
+.process-station-embedded .scene-controls:has(.assembly-tray-controls:not([hidden])){display:flex;justify-content:flex-end}
+.process-station-embedded .view-controls,.process-station-embedded .scene-tools{display:none}
+.assembly-view .scene-heading{display:none}
+@media(max-width:750px){
+  .scene-controls:has(.assembly-tray-controls:not([hidden])){display:grid;grid-template-columns:1fr auto}
+  .assembly-tray-controls{grid-column:1/-1;grid-row:1;justify-self:start}
+  .view-controls{justify-self:start}.scene-tools{justify-self:end}
+}

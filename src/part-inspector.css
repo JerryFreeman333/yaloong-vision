@@ -1,0 +1,43 @@
+.bpx-part-inspector {
+  box-sizing: border-box;
+  width: min(760px, 94vw);
+  max-width: none;
+  max-height: 94dvh;
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid #909f97;
+  border-radius: 12px;
+  background: #fafbf7;
+  color: #21332b;
+  font: 14px/1.5 Inter, "PingFang SC", "Microsoft YaHei", sans-serif;
+  box-shadow: 0 20px 70px #0b191e4d;
+}
+.bpx-part-inspector::backdrop { background: #13221cd6; }
+.bpx-part-inspector header, .bpx-part-inspector footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin: 0; padding: 12px 18px;
+}
+.bpx-part-inspector header small { color: #566459; font-size: 12px; }
+.bpx-part-inspector h2 { margin: 2px 0 0; font: inherit; font-size: clamp(17px, 3vw, 24px); font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
+.bpx-part-inspector button {
+  flex: none; min-height: 40px; padding: 5px 13px; border: 1px solid #acbaae;
+  border-radius: 5px; background: #fff; color: #243b30; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.bpx-part-inspector button:hover { background: #eef2ec; }
+.bpx-part-inspector button[data-close] { background: #264639; color: white; border-color: #264639; }
+.bpx-part-inspector button:focus-visible, .bpx-part-inspector canvas:focus-visible { outline: 2px solid #df834e; outline-offset: -3px; }
+.bpx-part-inspector .part-inspector-stage {
+  position: relative; height: min(53dvh, 430px); min-height: 110px;
+  background: radial-gradient(ellipse at 48% 43%, #52625f, #263734 82%);
+}
+.bpx-part-inspector canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.bpx-part-inspector canvas:active { cursor: grabbing; }
+.bpx-part-inspector .part-inspector-stage[role=alert], .bpx-part-inspector .part-inspector-stage [role=status] { display: grid; place-content: center; padding: 22px; color: white; }
+.bpx-part-inspector .part-inspector-stage [role=status] { position: absolute; inset: 0; }
+.bpx-part-inspector footer { flex-wrap: wrap; color: #516158; font-size: 12px; }
+.bpx-part-inspector footer div { display: flex; gap: 6px; }
+.bpx-part-inspector footer[hidden] { display: none; }
+@media (max-width: 440px), (max-height: 460px) {
+  .bpx-part-inspector header, .bpx-part-inspector footer { padding: 8px 12px; gap: 6px; }
+}

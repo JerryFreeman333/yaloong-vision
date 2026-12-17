@@ -11,3 +11,5 @@
 .hole-strip [data-inspection=preloaded] small,.hole-strip [data-inspection=empty] small{color:#903811;font-weight:700}
 .hole-strip [data-inspection=preloaded]:not([aria-pressed=true]),.hole-strip [data-inspection=empty]:not([aria-pressed=true]){background:#fff1de;border-color:#c67c42}
 .signature[data-inspection=empty],.signature[data-inspection=preloaded]{background:#fff1de;color:#813810}
+
+.knee-stock{position:absolute;z-index:3;bottom:6px;left:6px;right:6px;display:flex;align-items:center;gap:4px;flex-wrap:wrap;pointer-events:none}.knee-stock>span,.knee-stock>button{background:#22362eea;color:#edf3ef;border:1px solid #9baba3;border-radius:4px;line-height:1.4;padding:5px 7px;font-size:12px}.knee-stock>span{border-color:transparent}.knee-stock>button{pointer-events:auto;touch-action:manipulation}.knee-stock>button:focus-visible{outline:3px solid #ffb574}.knee-stock [hidden]{display:none}

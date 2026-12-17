@@ -18,6 +18,21 @@ const stage = title => page.locator('.work-card').getByRole('heading',{name:titl
 async function feedback(text) {
   await page.locator('.feedback').filter({hasText:text}).waitFor();
 }
+const stock = id => page.locator('[data-tray-part="'+id+'"]');
+async function checkStock(id, amount) {
+  if (!amount) { await stock(id).waitFor({state:'hidden'}); return; }
+  await stock(id).filter({hasText:'× '+amount}).waitFor();
+}
+async function inspectStock(id) {
+  const before=await page.evaluate(()=>localStorage.getItem('bpx.knee.draft.v1'));
+  await stock(id).focus();
+  await page.keyboard.press('Enter');
+  const dialog=page.getByRole('dialog');
+  await dialog.locator('canvas').waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>localStorage.getItem('bpx.knee.draft.v1')),before);
+}
 async function kit(side,spec) {
   await choose('side-'+side);
   await choose('motor-KNEE');
@@ -30,8 +45,19 @@ async function seat(face) {
   await choose('slot-lower');
   await page.getByRole('button',{name:/沿导向入座/}).click();
 }
+async function expectHoleInFocus(n) {
+  await page.waitForFunction(hole => {
+    const view = document.querySelector('.bpx-knee-vp');
+    const mark = view?.querySelectorAll('.bpx-hole-mark')[hole-1];
+    if (!mark || mark.hidden || mark.getAttribute('aria-pressed') !== 'true') return false;
+    const dx = parseFloat(mark.style.left) - view.clientWidth / 2;
+    const dy = parseFloat(mark.style.top) - view.clientHeight / 2;
+    return Math.hypot(dx, dy) < view.clientHeight * .18;
+  }, n);
+}
 async function preload(n) {
   await pickHole(n);
+  await expectHoleInFocus(n);
   await click('预装此孔');
   await feedback(n+' 号孔已预装');
 }
@@ -129,6 +155,8 @@ try {
   await page.getByPlaceholder('输入姓名或学号').fill('KNEE-QA-LF');
   await click('开始引导练习');
   await stage('识件领料');
+  await checkStock('leg',1); await checkStock('motor',1); await checkStock('screw',6);
+  await inspectStock('motor');
   await page.getByRole('button',{name:/^提示/}).click();
   await page.locator('.hint').waitFor();
   await click('工艺图');
@@ -140,19 +168,27 @@ try {
   await feedback('螺钉规格');
   await kit('L','M3×8');
   await stage('定向入座');
+  await checkStock('leg',0); await checkStock('motor',1);
   await seat('back');
   await feedback('无法按当前朝向入座');
   await seat('arrow');
   await stage('预装与终紧');
   await choose('tool-hex');
-  await preload(3);
-  await click('撤销');
+  await pickHole(3);
+  await expectHoleInFocus(3);
+  await click('全件');
+  await click('预装此孔');
+  await feedback('3 号孔已预装');
+  await expectHoleInFocus(3);
+  await checkStock('screw',5); await checkStock('motor',0);
+  await click('撤销'); await checkStock('screw',6);
   assert.equal(await page.locator('[data-hole-choice="3"] small').innerText(),'空孔');
   await preload(1);
   await preload(2);
   await click('工单台');
   await click('观看工序演示');
   await stage('识件领料');
+  await checkStock('motor',1); await inspectStock('screw');
   await click('演示下一动作');
   await stage('定向入座');
   await click('工单台');
@@ -160,6 +196,7 @@ try {
   await stage('预装与终紧');
   await page.reload();
   await stage('预装与终紧');
+  await checkStock('screw',4);
   assert.equal(await page.locator('[data-hole-choice="2"] small').innerText(),'已预装');
   assert.equal(await page.locator('[data-hole-choice="3"] small').innerText(),'空孔');
   await choose('tool-hex');
@@ -183,6 +220,8 @@ try {
   await page.getByPlaceholder('输入姓名或学号').fill('KNEE-QA-RF');
   await click('开始独立考核');
   await stage('识件领料');
+  await checkStock('screw',6); await inspectStock('leg');
+  assert.equal(await stock('motor').innerText(),'关节电机 × 1');
   assert.equal(await page.getByRole('button',{name:/^提示|^撤销/}).count(),0);
   await kit('R','M3×8');
   await stage('定向入座');

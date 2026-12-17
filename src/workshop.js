@@ -1,6 +1,7 @@
 import {createRenderer} from './graphics-failure.js';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {planAssemblyView} from './assembly-camera.js';
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 import {bench,partsTray} from './bench.js';
@@ -137,10 +138,11 @@ function buildFurniture(scene,renderer,invalidate) {
   scale.position.set(-.31,.00012,bench.centerZ);scale.receiveShadow=true;scene.add(scale);
   const stainless=finish(0xacb7bf,.32,.84);
   const tray=new T.Group();tray.name='零件托盘';tray.position.set(partsTray.x,0,partsTray.z);scene.add(tray);
+  tray.userData.assemblyFixture=true;
   block(tray,partsTray.width,.007,partsTray.length,.0028,stainless,0,.0035,0);
   for(const x of [-.138,.138])block(tray,.004,.018,.675,.0018,stainless,x,.013,0);
   for(const z of [-.338,.338])block(tray,.274,.018,.004,.0018,stainless,0,.013,z);
-  const stand=new T.Group();stand.name='维修支架';stand.visible=false;scene.add(stand);
+  const stand=new T.Group();stand.name='维修支架';stand.userData.assemblyFixture=true;stand.visible=false;scene.add(stand);
   const pad=finish(0x323633,.77,.015);
   const post=finish(0x87959c,.25,.92);
   const safetyMetal=finish(0xb59154,.39,.57);
@@ -283,18 +285,45 @@ export function createWorkshop(canvas) {
   controls.addEventListener('change',()=>invalidate(false));
   const target=new T.Vector3(0,.178,0);
   const directions={iso:[-1,.44,.73],front:[0,.13,1],side:[-1,.13,0],top:[0,1,.0001]};
-  let view='iso',desired=null, baseDistance=1.14;
+  let view='iso',desired=null, baseDistance=1.14,assemblyView=false;
+  let assemblyShot=null;
+  const faded=new Map();
+  const cutaway=new T.MeshBasicMaterial({color:0xb7c5c0,transparent:true,opacity:.17,depthWrite:false});
+  const toolbar=canvas.parentElement.querySelector('.scene-controls');
+  const presets=canvas.parentElement.querySelectorAll('[data-view]');
+  function restoreMaterials(){
+    if(!faded.size)return;
+    for(const [mesh,original] of faded){
+      mesh.material=original.material;
+      mesh.castShadow=original.castShadow;
+    }
+    faded.clear();invalidate();
+  }
+  function stopCamera(){
+    desired=null;assemblyShot=null;
+    restoreMaterials();
+  }
+  function setAssemblyView(enabled){
+    if(assemblyView===enabled)return;
+    assemblyView=enabled;
+    controls.maxPolarAngle=Math.PI*(enabled?.99:.55);
+    canvas.parentElement.classList.toggle('assembly-view',enabled);
+    fit('iso',0,true);
+  }
   function fit(v='iso',expand=0,instant=false) {
+    stopCamera();
     view=v;
+    for(const button of presets)button.setAttribute('aria-pressed',String(button.dataset.view===v));
     const aspect=camera.aspect||1;
     baseDistance = Math.max(1.23,1.64/aspect);
-    const radius=baseDistance*(1+expand*.65)*(v==='front'?.87:1);
+    const radius=baseDistance*(assemblyView?1.26:1)*(1+expand*.65)*(v==='front'?.87:1);
     const to=target.clone();to.y+=expand*.07;
+    if(assemblyView){to.x+=partsTray.x*.42;to.y-=.045;}
     desired={to,pos:new T.Vector3(...directions[v]).normalize().multiplyScalar(radius).add(to)};
     if(instant){camera.position.copy(desired.pos);controls.target.copy(to);desired=null;controls.update();}
     invalidate(false);
   }
-  controls.addEventListener('start',()=>{desired=null;});
+  controls.addEventListener('start',stopCamera);
   const cameraTrack=new T.Vector2();
   function followTravel(x,z,instant=false){
     const dx=x-target.x,dz=z-target.z;
@@ -322,6 +351,7 @@ export function createWorkshop(canvas) {
     if(!width||!height)return;
     renderer.setSize(width,height,false);
     camera.aspect=width/height;camera.updateProjectionMatrix();invalidate(false);
+    if(assemblyShot)frameAssembly({...assemblyShot,instant:true});
   }
   new ResizeObserver(resize).observe(canvas);
   resize();fit('iso',0,true);
@@ -336,11 +366,13 @@ export function createWorkshop(canvas) {
       const rect=canvas.getBoundingClientRect();
       mouse.set((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);
       picker.setFromCamera(mouse,camera);
-      const hit=picker.intersectObjects(objects.filter(o=>o.visible),false)[0];
-      callback(hit?.object.userData.instanceId??null);
+      const candidates=typeof objects==='function'?objects():objects;
+      const hit=picker.intersectObjects(candidates.filter(o=>o.visible),false)[0];
+      callback(hit?.object.userData.instanceId??null,hit?.object);
     });
   }
   function focus(box) {
+    stopCamera();
     const to=box.getCenter(new T.Vector3());
     const size=box.getSize(new T.Vector3()).length();
     const radius=Math.max(.095,size*1.9/Math.min(1,camera.aspect));
@@ -348,13 +380,60 @@ export function createWorkshop(canvas) {
     desired={to,pos:to.clone().addScaledVector(direction,radius)};
     invalidate(false);
   }
+  function frameAssembly(shot){
+    if(!shot.bounds || shot.bounds.isEmpty())return;
+    restoreMaterials();
+    const rect=canvas.getBoundingClientRect();
+    if(!rect.width || !rect.height)return;
+    const covered=toolbar?.offsetHeight ? rect.bottom-toolbar.getBoundingClientRect().top : 0;
+    const area={
+      halfWidth:T.MathUtils.clamp(1-80/rect.width,.6,.86),
+      top:1-2*Math.min(.23,Math.max(.08,44/rect.height)),
+      bottom:-1+2*Math.min(.54,Math.max(.09,(covered+10)/rect.height))
+    };
+    const obstacles=[...(shot.obstacles||[])];
+    scene.updateMatrixWorld(true);
+    scene.traverseVisible(object=>{
+      if(object.userData.assemblyFixture)object.traverseVisible(part=>{if(part.isMesh)obstacles.push(part);});
+    });
+    const planned=planAssemblyView({...shot,camera,area,obstacles,floor:camera.near*2,
+      currentDirection:camera.position.clone().sub(controls.target)});
+    if(!planned)return;
+    // A fully enclosed seat can have no clear sight line. Make just the
+    // foreground meshes translucent until the next shot or manual orbit.
+    for(const mesh of planned.blockers){
+      faded.set(mesh,{material:mesh.material,castShadow:mesh.castShadow});
+      mesh.material=cutaway;mesh.castShadow=false;
+    }
+    assemblyShot=shot;
+    for(const button of presets)button.setAttribute('aria-pressed','false');
+    desired={pos:planned.pos,to:planned.to,assembly:true};
+    controls.enableDamping=false;controls.update();controls.enableDamping=true;
+    if(shot.instant || reducedMotion.matches){
+      camera.position.copy(desired.pos);controls.target.copy(desired.to);desired=null;controls.update();
+    }
+    invalidate();
+  }
+  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+  const offset=new T.Vector3(),orbit=new T.Spherical(),endOrbit=new T.Spherical();
   function frame(dt){
     // The lamp stays above the body. The observer follows the overall journey
     // while keeping the bench steady enough to see individual weight shifts.
     advanceCameraTrack(-Math.expm1(-dt/.36));
     if(desired){
       const fraction=1-Math.exp(-11*dt);
-      camera.position.lerp(desired.pos,fraction);controls.target.lerp(desired.to,fraction);
+      if(desired.assembly){
+        orbit.setFromVector3(offset.subVectors(camera.position,controls.target));
+        endOrbit.setFromVector3(offset.subVectors(desired.pos,desired.to));
+        const turn=T.MathUtils.euclideanModulo(endOrbit.theta-orbit.theta+Math.PI,2*Math.PI)-Math.PI;
+        orbit.theta+=turn*fraction;
+        orbit.phi=T.MathUtils.lerp(orbit.phi,endOrbit.phi,fraction);
+        orbit.radius=T.MathUtils.lerp(orbit.radius,endOrbit.radius,fraction);
+        controls.target.lerp(desired.to,fraction);
+        camera.position.copy(controls.target).add(offset.setFromSpherical(orbit));
+      }else{
+        camera.position.lerp(desired.pos,fraction);controls.target.lerp(desired.to,fraction);
+      }
       if(camera.position.distanceToSquared(desired.pos)<1e-7){camera.position.copy(desired.pos);controls.target.copy(desired.to);desired=null;}
       invalidate(false);
     }
@@ -365,5 +444,5 @@ export function createWorkshop(canvas) {
       dirty=false;
     }
   }
-  return {renderer,scene,camera,controls,frame,fit,focus,followTravel,onPick,invalidate,setContacts,setServiceStand,setHighlights(selected,targets,blockers){outlines.setHighlights(selected,targets,blockers);invalidate(false);},get view(){return view;}};
+  return {renderer,scene,camera,controls,frame,fit,focus,frameAssembly,stopCamera,followTravel,setAssemblyView,onPick,invalidate,setContacts,setServiceStand,setHighlights(selected,targets,blockers){outlines.setHighlights(selected,targets,blockers);invalidate(false);},get view(){return view;}};
 }

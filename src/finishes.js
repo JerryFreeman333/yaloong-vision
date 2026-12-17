@@ -158,6 +158,58 @@ const inspectionMetals = {
   bolt: {color:0x5e6469,metalness:.82,roughness:.33,anisotropy:.22},
 };
 
+// These feeds are representative visual pitches in CAD millimetres. Fade each
+// periodic term before it reaches a half-cycle per rendered pixel.
+const feedShader = `
+float filteredFeed(float cycles) {
+  return sin(6.2831853 * cycles) * (1.0-smoothstep(.12, .48, fwidth(cycles)));
+}`;
+const reviewGrain = {
+  extrusion:`float endFace=smoothstep(.65,.93,abs(dot(normalize(vSurfaceNormal),vLatheAxis)));
+    float across=dot(vMm.xy,vec2(.79,.61));
+    float brush=filteredNoise(vec3(vMm.xy*2.8,vMm.z*.032));
+    float grain=filteredNoise(vec3(vMm.xy*.91,vMm.z*.017));
+    float cut=filteredNoise(vec3(across*.52,vMm.y*1.4,vMm.z*.18));
+    float saw=filteredFeed(dot(vMm.xy,vec2(.58,.815))*2.8 + .32*cut + .14*grain);
+    finishRelief=mix(brush*.000013+grain*.000005,saw*.000006+cut*.000012,endFace);
+    roughnessFactor+=mix(brush*.17+grain*.073,.079+saw*.039+cut*.13,endFace);
+    diffuseColor.rgb*=mix(1.+brush*.07+grain*.034,.92+saw*.024+cut*.056,endFace);`,
+  milled:`float broadFace=smoothstep(.70,.96,abs(dot(normalize(vSurfaceNormal),vThinAxis)));
+    float crossFeed=dot(vMm.xy,vec2(.81,.59));
+    float pass=filteredFeed(crossFeed*1.9+.0035*vMm.z*vMm.z);
+    float satin=filteredNoise(vec3(vMm.xy*3.1,vMm.z*.08));
+    float edge=filteredFeed(vMm.z*3.3+crossFeed*.14);
+    float edgeGrain=filteredNoise(vec3(vMm.xy*.51,vMm.z*1.7));
+    finishRelief=mix(edge*.000006+edgeGrain*.000006,satin*.000007+pass*.000003,broadFace);
+    roughnessFactor+=mix(-.09+edge*.029+edgeGrain*.084,.025+satin*.108+pass*.032,broadFace);
+    diffuseColor.rgb*=1.+mix(edgeGrain*.046,satin*.049+pass*.018,broadFace);`,
+  turned:`float face=smoothstep(.62,.91,abs(dot(normalize(vSurfaceNormal),vLatheAxis)));
+    float radial=length(vMm.xy);
+    float rings=filteredFeed(radial*3.5);
+    float feed=filteredNoise(vec3(radial*1.48,radial*.22,0.));
+    float blast=filteredNoise(vMm*3.6);
+    finishRelief=mix(blast*.000006,rings*.000004+feed*.000009,face);
+    roughnessFactor+=mix(.115+blast*.089,-.043+rings*.028+feed*.135,face);
+    diffuseColor.rgb*=1.+mix(blast*.050,feed*.058+rings*.020,face);`,
+  bolt:`float cap=smoothstep(.68,.94,abs(dot(normalize(vSurfaceNormal),vLatheAxis)));
+    float radiusMm=length(vMm.xy);
+    float feed=filteredFeed(radiusMm*5.);
+    float oxide=filteredNoise(vMm*4.6);
+    finishRelief=oxide*.000003+cap*feed*.0000018;
+    roughnessFactor+=oxide*.12+cap*(feed*.026-.038);
+    diffuseColor.rgb*=1.+oxide*.054+cap*feed*.015;`,
+};
+const reviewMetals = {
+  ...inspectionMetals,
+  extrusion:{color:0xb0bac1,metalness:.91,roughness:.35,anisotropy:.58},
+  milled:{color:0xbac2c4,metalness:.93,roughness:.32,anisotropy:.42},
+  bolt:{color:0x596166,metalness:.82,roughness:.37,anisotropy:.17},
+};
+
+// Tray instances retain their source geometry and material. Together those two
+// references also identify reduced workshop screws after THREE.Object3D.clone().
+const sources = new WeakMap();
+
 const cached=new Map();
 let softwareRenderer=false;
 export function configureFinishQuality(software) { softwareRenderer=software; }
@@ -203,25 +255,27 @@ function lighterFastener(mesh) {
 }
 const replacementScrews=new WeakMap();
 export function applyFinish(mesh,row,options={}) {
-  const code=row.name.match(/^C[12]-\d+-\d+-\d+/)?.[0];
+  const code=row.name.match(/^C[12]-\d+-\d+(?:-\d+)?/)?.[0];
   const type=finishFor(row,code);
   const units=options.worldUnitsPerMeter??1;
   const inspection=options.inspection===true;
-  const spec=inspection && inspectionMetals[type] ? {...finishes[type],...inspectionMetals[type]} : finishes[type];
+  const review=options.review===true;
+  const metals=review?reviewMetals:inspectionMetals;
+  const spec=inspection && metals[type] ? {...finishes[type],...metals[type]} : finishes[type];
+  const sourceGeometry=mesh.geometry;
   const materials=options.cache??cached;
   const simple=softwareRenderer && !inspection;
   mesh.geometry.computeBoundingBox();
   if(simple && row.fastener){
-    const original=mesh.geometry;
-    if(!replacementScrews.has(original))replacementScrews.set(original,lighterFastener(mesh)||original);
-    mesh.userData.collisionGeometry=original;
-    mesh.geometry=replacementScrews.get(original);
+    if(!replacementScrews.has(sourceGeometry))replacementScrews.set(sourceGeometry,lighterFastener(mesh)||sourceGeometry);
+    mesh.userData.collisionGeometry=sourceGeometry;
+    mesh.geometry=replacementScrews.get(sourceGeometry);
   }
   const size=mesh.geometry.boundingBox.getSize(new T.Vector3());
   const axis=surfaceAxis(row,code,size,type);
   const thinAxis=size.x<=size.y && size.x<=size.z ? X : size.y<=size.z ? Y : Z;
   if(!simple)makeCoordinates(mesh.geometry,axis,type);
-  const key=simple?'software-'+type:[inspection,units,type,axis.toArray(),thinAxis.toArray()].join(':');
+  const key=[simple,inspection,review,units,type,axis.toArray(),thinAxis.toArray()].join(':');
   let material=materials.get(key);
   if(!material && simple){
     material=new T.MeshStandardMaterial({name:spec.label,color:spec.color,metalness:spec.metalness,roughness:spec.roughness,
@@ -238,8 +292,9 @@ export function applyFinish(mesh,row,options={}) {
       shader.uniforms.finishUnitsPerMeter={value:units};
       shader.vertexShader='attribute vec3 finishMm; uniform vec3 finishAxis; uniform vec3 thinAxis; varying vec3 vThinAxis; varying vec3 vMm; varying vec3 vSurfaceNormal; varying vec3 vLatheAxis;\n'+shader.vertexShader
         .replace('#include <begin_vertex>','#include <begin_vertex>\n vMm=finishMm; vSurfaceNormal=normal; vLatheAxis=finishAxis; vThinAxis=thinAxis;');
-      const grain=inspection && inspectionGrain[spec.family] || grainByFamily[spec.family];
-      shader.fragmentShader='uniform float finishUnitsPerMeter; varying vec3 vThinAxis; varying vec3 vMm; varying vec3 vSurfaceNormal; varying vec3 vLatheAxis;\n'+grainShader+'\n'+shader.fragmentShader
+      const grain=(review && (reviewGrain[type] || reviewGrain[spec.family])) ||
+        (inspection && inspectionGrain[spec.family]) || grainByFamily[spec.family];
+      shader.fragmentShader='uniform float finishUnitsPerMeter; varying vec3 vThinAxis; varying vec3 vMm; varying vec3 vSurfaceNormal; varying vec3 vLatheAxis;\n'+grainShader+(review?feedShader:'')+'\n'+shader.fragmentShader
         .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nfloat finishRelief=0.;\n'+grain)
         .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
           vec3 dpX=dFdx(-vViewPosition), dpY=dFdy(-vViewPosition);
@@ -249,12 +304,44 @@ export function applyFinish(mesh,row,options={}) {
           vec3 grad=sign(det)*(dFdx(finishRelief)*r1+dFdy(finishRelief)*r2);
           normal=normalize(max(abs(det),1e-15)*N-grad*finishUnitsPerMeter);`);
     };
-    material.customProgramCacheKey=()=> 'bpx-surface-v5-'+(inspection?'inspection-':'')+spec.family;
+    material.customProgramCacheKey=()=>review?'bpx-review-v1-'+type:'bpx-surface-v5-'+(inspection?'inspection-':'')+spec.family;
     materials.set(key,material);
+  }
+  if(!review){
+    if(!sources.has(material))sources.set(material,new WeakMap());
+    sources.get(material).set(mesh.geometry,{row,geometry:sourceGeometry});
   }
   mesh.material=material;
   mesh.userData.finish={name:spec.label,partNumber:code||row.part,reference:'拼装说明书外观，光学参数待实物签样'};
   return material;
+}
+
+// One owner per dialog. Space is deduced from the actual occurrence transform:
+// a millimetre in the knee fixture and a scaled millimetre in the assembly tray
+// need the same physical grain pitch, with relief measured in their own scene units.
+export function createInspectionFinishes() {
+  const materials=new Map(), ownedGeometry=new Map();
+  function forMesh(mesh) {
+    const source=sources.get(mesh.material)?.get(mesh.geometry);
+    if(!source)return {geometry:mesh.geometry,material:mesh.material};
+    let geometry=ownedGeometry.get(source);
+    if(!geometry){
+      geometry=source.geometry.clone();
+      ownedGeometry.set(source,geometry);
+    }
+    mesh.updateWorldMatrix(true,false);
+    const units=Number((mesh.matrixWorld.getMaxScaleOnAxis()*1000).toPrecision(7));
+    const inspectionMesh=new T.Mesh(geometry,null);
+    const material=applyFinish(inspectionMesh,source.row,{inspection:true,review:true,cache:materials,worldUnitsPerMeter:units});
+    return {geometry,material};
+  }
+  function dispose() {
+    for(const geometry of ownedGeometry.values())geometry.dispose();
+    for(const material of materials.values())material.dispose();
+    ownedGeometry.clear();
+    materials.clear();
+  }
+  return {forMesh,dispose};
 }
 
 // The area emitter supplies the energy. Its co-located shadow camera supplies

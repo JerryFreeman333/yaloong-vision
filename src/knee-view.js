@@ -1,3 +1,4 @@
+import {createKneeTray} from './knee-tray.js';
 import {createRenderer} from './graphics-failure.js';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
@@ -5,6 +6,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 import {applyFinish} from './finishes.js';
 import {addFasteners} from './fasteners.js';
+import {loadStationPanorama, stationReflections} from './station-reflections.js';
 
 const asset = name => './assets/' + name;
 async function readAsset(name) {
@@ -24,10 +26,11 @@ function buildLeg(tag, assembly, manual, fasteners, meshes) {
   const parts = assembly.nodes.filter(item => item.parent === leg.id);
   const knee = parts.find(item => item.name.includes(manual.selectors.kneeMotor));
   const slot = parts.find(item => item.name.includes('大腿舵臂'));
-  const frame = new THREE.Group(), motor = new THREE.Group();
+  const frame = new THREE.Group(), motor = new THREE.Group(), body = new THREE.Group();
   const motorCenter = vec(knee.center);
+  const motorRadius = vec(knee.max).distanceTo(vec(knee.min)) / 2;
   motor.position.copy(motorCenter);
-  frame.add(motor);
+  frame.add(motor,body);
 
   const children = new Map();
   for (const row of assembly.nodes) {
@@ -49,7 +52,7 @@ function buildLeg(tag, assembly, manual, fasteners, meshes) {
   // The upper clamp belongs to the next work order. The front linkage and foot
   // arrive with the thigh, as shown in the manufacturer's kit illustration.
   for (const part of parts) {
-    if (/大腿内侧|大腿外侧|大腿舵臂|小腿|舵臂塞打|膝关节销|足端/.test(part.name)) addPart(part, frame);
+    if (/大腿内侧|大腿外侧|大腿舵臂|小腿|舵臂塞打|膝关节销|足端/.test(part.name)) addPart(part, body);
   }
   const items = fasteners.filter(item => item.leg === tag && item.role === 'kneeMotor');
   if (items.length !== 6) throw new Error('膝电机六孔数据不完整');
@@ -86,40 +89,8 @@ function buildLeg(tag, assembly, manual, fasteners, meshes) {
   const foot = parts.find(row => row.name.includes(manual.selectors.foot));
   const sole = vec(foot.center).sub(center);
   sole.y = foot.min[1] - center.y;
-  return {frame, motor, motorCenter, plateCenter, sole, center, axis, holes, pickable,
+  return {frame, body, motor, motorCenter, motorRadius, plateCenter, sole, center, axis, holes, pickable,
     mark:side.side, arrow, otherSlot, slotCenter:vec(slot.center).sub(center)};
-}
-
-// Capture a stationary workbench light field. The shop photograph supplies broad
-// reflected colour; the diffusers and black flags describe the machined edges.
-function stationReflections(renderer, panorama) {
-  const studio = new THREE.Scene();
-  studio.background = new THREE.Color(0x62676a);
-  if (panorama) {
-    panorama.mapping = THREE.EquirectangularReflectionMapping;
-    panorama.colorSpace = THREE.SRGBColorSpace;
-    studio.background = panorama;
-    studio.backgroundRotation.y = -.65;
-    studio.backgroundIntensity = .82;
-  }
-  const panels = [];
-  function card(width, height, position, tint, radiance, roll = 0) {
-    const mat = new THREE.MeshBasicMaterial({color:new THREE.Color(tint).multiplyScalar(radiance),toneMapped:false});
-    const panel = new THREE.Mesh(new THREE.PlaneGeometry(width,height),mat);
-    panel.position.fromArray(position); panel.lookAt(0,0,0); panel.rotateZ(roll);
-    studio.add(panel); panels.push(panel);
-  }
-  card(4.0, 1.65, [2.9,2.5,-1.6], 0xfffaf2, 4.65, -.20);
-  card(1.1, 4.8, [-3.2,1.1,1.1], 0xe7f2ff, 3.9, -.24);
-  card(3.7, .65, [.3,2.0,3.4], 0xfffaf1, 3.55, .08);
-  card(.8, 3.2, [2.6,-.35,1.5], 0x273237, .50, -.20);
-  card(2.2, 1.1, [-2.5,-1.1,-1.7], 0x27292a, .64, .22);
-  const generator = new THREE.PMREMGenerator(renderer);
-  const target = generator.fromScene(studio,0,.1,12,{size:256});
-  generator.dispose();
-  for (const panel of panels) {panel.geometry.dispose(); panel.material.dispose();}
-  panorama?.dispose();
-  return target;
 }
 
 function makeMarkers(container, onHole) {
@@ -156,7 +127,7 @@ export async function createKneeView(host, {onHole, onPart} = {}) {
   const [gltf, assembly, manual, fasteners, panorama] = await Promise.all([
     loader.loadAsync(asset('bpx-runtime.glb')), readAsset('assembly.json'),
     readAsset('procedures.json'), readAsset('fasteners.json'),
-    new THREE.TextureLoader().loadAsync(asset('machine-shop.webp')).catch(() => null)
+    loadStationPanorama()
   ]);
   const frame = gltf.scene.getObjectByName('CADFrame');
   const subset = fasteners.items.filter(item => item.role === 'kneeMotor' && ['LF','RF'].includes(item.leg));
@@ -201,6 +172,7 @@ export async function createKneeView(host, {onHole, onPart} = {}) {
   host.append(view);
   const scene = new THREE.Scene();
   scene.add(legs.LF.frame, legs.RF.frame);
+  const tray=createKneeTray(legs,scene,view,onPart,()=>Boolean(finishMove));
   const screw = legs.LF.holes[0].mesh;
   const previewScrew = new THREE.Mesh(screw.geometry, screw.material);
   previewScrew.castShadow = previewScrew.receiveShadow = true;
@@ -246,7 +218,8 @@ export async function createKneeView(host, {onHole, onPart} = {}) {
     if (disposed || !state) return;
     if (animate) {
       refreshShadows = true;
-      const t = Math.min(1, (performance.now() - started) / 430);
+      if (started === null) started = performance.now();
+      const t = Math.min(1, (performance.now() - started) / (finishMove ? 720 : 430));
       const u = t*t*(3-2*t);
       current.motor.position.lerpVectors(motorStart, motorEnd, u);
       current.motor.quaternion.slerpQuaternions(rotStart, rotEnd, u);
@@ -282,11 +255,11 @@ export async function createKneeView(host, {onHole, onPart} = {}) {
       scratch.z += scratch.z * 7 / radius;
       place(marker, scratch, displayHoles(state.phase) && markerFace && focalView !== 'overview');
     }
-    const labelMode = !displayHoles(state.phase);
+    const labelMode = !displayHoles(state.phase) && state.phase !== 'kit';
     place(tags[0], scratch.copy(current.plateCenter).addScaledVector(current.axis, 12), labelMode);
     scratch.set(0, 20, 0).applyQuaternion(current.motor.quaternion)
       .add(current.motor.position).sub(p);
-    place(tags[1], scratch, labelMode);
+    place(tags[1], scratch, labelMode && current.motor.visible);
     if (animate) invalidate();
     else if (finishMove) {
       const resolve = finishMove;
@@ -313,14 +286,33 @@ export async function createKneeView(host, {onHole, onPart} = {}) {
     focalView = kind;
     const facing = current.axis.x;
     let radius;
-    if (kind === 'holes') {
+    if (kind === 'tray' || kind === 'overview' && state.phase==='kit') {
+      controls.target.copy(tray.center());
+      direction.set(.34,1.6,-.8);
+      radius=715;
+    } else if (kind === 'holes') {
       controls.target.set(0,0,0);
       // Look down the counterbores so their walls do not hide seated screw heads.
       direction.set(facing,0,0);
       radius = 133;
+    } else if (kind === 'hole') {
+      const hole = current.holes[state.selected-1];
+      controls.target.copy(hole.seat).sub(current.center);
+      // A shallow radial angle shows the feed while keeping the head visible inside its counterbore.
+      direction.copy(controls.target);
+      direction.x = 0;
+      direction.normalize().multiplyScalar(Math.tan(THREE.MathUtils.degToRad(8))).add(current.axis);
+      controls.target.addScaledVector(current.axis, 5);
+      radius = 80;
+    } else if (kind === 'seat' || kind === 'part' && state.phase === 'seat') {
+      const from = current.motor.visible ? current.motor.position : motorEnd;
+      controls.target.lerpVectors(from, motorEnd, .5).sub(current.center);
+      direction.set(-facing * .72, .42, .85);
+      const span = current.motorRadius + from.distanceTo(motorEnd) / 2;
+      radius = 1.1 * span / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2));
     } else if (kind === 'part') {
       const part = state.part || 'motor';
-      if (part === 'motor') controls.target.copy(motorEnd).sub(current.center);
+      if (part === 'motor') controls.target.copy(current.motor.visible?motorEnd:current.motorCenter).sub(current.center);
       else controls.target.copy(current.slotCenter);
       direction.set(facing * .8,.22,-.6*facing);
       radius = 225;
@@ -334,7 +326,7 @@ export async function createKneeView(host, {onHole, onPart} = {}) {
     controls.update(); invalidate();
   }
 
-  function update(next) {
+  function update(next, moving = false) {
     // React may re-render the form with its last committed state while a tool is moving.
     // Complete the in-flight frame before accepting another presentation update.
     if (disposed || finishMove) return;
@@ -350,6 +342,9 @@ export async function createKneeView(host, {onHole, onPart} = {}) {
       grid.position.set(0, current.sole.y - .6, current.sole.z);
       ground.position.copy(grid.position); ground.position.y -= .2;
     }
+    const stock=tray.update(state);
+    current.body.visible=stock.leg===0;
+    current.motor.visible=stock.motor===0;
     const maskLabels = state.mode === 'exam' && state.phase === 'kit';
     tags[0].textContent = maskLabels ? '大腿组件' : '钢印 ' + current.mark;
     tags[1].textContent = maskLabels ? '关节电机' : '铭牌 KNEE';
@@ -375,26 +370,39 @@ export async function createKneeView(host, {onHole, onPart} = {}) {
         hole.from = freshWorkpiece ? hole.to : hole.depth;
       });
       if (switched) {motorStart.copy(motorEnd); rotStart.copy(rotEnd);}
-      animate = true; started = performance.now();
+      animate = true; started = null;
     }
     markers.forEach((button, i) => button.setAttribute('aria-pressed', String(i + 1 === state.selected)));
-    if (switched || previous?.phase !== state.phase) {
-      focus(displayHoles(state.phase) ? 'holes' : state.phase === 'seat' ? 'part' : 'overview');
-    } else if (state.phase === 'seat' && previous.slot !== state.slot) {
-      focus('part');
+    const phaseChanged = switched || previous.phase !== state.phase;
+    if (moving && previous?.phase === 'seat') {
+      focus('seat');
+    } else if (displayHoles(state.phase) && state.selected && (moving || phaseChanged || previous.selected !== state.selected)) {
+      focus('hole');
+    } else if (phaseChanged) {
+      focus(displayHoles(state.phase) ? 'holes' : state.phase === 'seat' ? 'seat' : 'tray');
+    } else if (state.phase === 'seat' && (previous.slot !== state.slot || previous.flipped !== state.flipped || previous.positioning !== state.positioning)) {
+      focus('seat');
     }
     invalidate();
   }
-  function move(next) {
-    if (disposed || finishMove) return Promise.resolve(false);
-    update(next);
-    if (!animate) return Promise.resolve(true);
-    return new Promise(resolve => { finishMove = resolve; });
+  async function move(next) {
+    if (disposed || finishMove) return false;
+    const seating = state.phase === 'seat' && next.phase === 'fasten';
+    update(next, true);
+    const completed = !animate || await new Promise(resolve => { finishMove = resolve; });
+    if (completed && seating && focalView === 'seat') focus('holes');
+    return completed;
   }
   function resize() {
     width = view.clientWidth; height = view.clientHeight;
     if (!width || !height) return;
+    const previousAspect = camera.aspect;
     camera.aspect = width/height; camera.updateProjectionMatrix();
+    if (current) {
+      const fit = Math.min(1, previousAspect) / Math.min(1, camera.aspect);
+      camera.position.sub(controls.target).multiplyScalar(fit).add(controls.target);
+      controls.update();
+    }
     renderer.setSize(width, height, false); invalidate();
   }
   const observer = new ResizeObserver(resize);
@@ -413,6 +421,9 @@ export async function createKneeView(host, {onHole, onPart} = {}) {
     const rect = canvas.getBoundingClientRect();
     const px = e.clientX-rect.left, py = e.clientY-rect.top;
     const cursor = new THREE.Vector2(px / width * 2 - 1, 1 - py / height * 2);
+    raycaster.setFromCamera(cursor, camera);
+    const hit=raycaster.intersectObjects(current.pickable.filter(mesh => mesh.visible && mesh.parent.visible),false)[0];
+    if (tray.pick(raycaster,hit?.distance??Infinity)) return;
     if (displayHoles(state.phase) && focalView !== 'overview' && camera.position.dot(current.axis) > 0) {
       let nearest = 0, distance = 16;
       for (const [i,hole] of current.holes.entries()) {
@@ -422,8 +433,6 @@ export async function createKneeView(host, {onHole, onPart} = {}) {
       }
       if (nearest) { onHole?.(nearest); return; }
     }
-    raycaster.setFromCamera(cursor, camera);
-    const hit = raycaster.intersectObjects(current.pickable.filter(mesh => mesh.visible), false)[0];
     if (hit?.object.userData.pickHole) onHole?.(hit.object.userData.pickHole);
     else if (hit?.object.userData.pickPart) onPart?.(hit.object.userData.pickPart);
   });
@@ -446,7 +455,7 @@ export async function createKneeView(host, {onHole, onPart} = {}) {
     for (const leg of Object.values(legs)) { leg.arrow.geometry.dispose(); leg.arrow.material.dispose(); }
     finishOptions.cache.clear();
     ground.geometry.dispose(); ground.material.dispose(); key.shadow.dispose();
-    grid.dispose(); reflection.dispose(); renderer.dispose(); renderer.forceContextLoss(); view.remove();
+    tray.dispose();grid.dispose(); reflection.dispose(); renderer.dispose(); renderer.forceContextLoss(); view.remove();
   }
   return {update, move, focus, dispose};
 }

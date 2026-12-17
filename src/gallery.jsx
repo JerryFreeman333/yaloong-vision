@@ -53,6 +53,7 @@ function Hero({ onEnter, onPreview }) {
         <p>从工作台上的第一根长梁开始，亲手组装机器狗。<br/>搭好机身、装上四腿，再观察整机如何迈步和转向。</p>
         <div className="hero-actions">
           <a id="hero-course" className="btn primary" href={featureUrl(course)} onClick={e=>onEnter(e.currentTarget.id)}>进入整机装配台<ArrowUpRight size={16}/></a>
+          <a id="nav-sim" className="btn hero-sim" href="./simulator.html" onClick={e=>onEnter(e.currentTarget.id)}>进入仿真<ArrowUpRight size={16}/></a>
           <button type="button" id="hero-preview" className="hero-browse" onClick={e=>onPreview(course.id, e.currentTarget.id)}><Play size={15}/>观看工序演示</button>
         </div>
       </div>
@@ -170,7 +171,6 @@ function App() {
         {import.meta.env.MODE === 'classroom'
           ? <a className="nav-gallery" href="../"><ChevronLeft size={14}/>返回课堂首页</a>
           : <a className="nav-gallery" href="#gallery"><LayoutGrid size={14}/>功能图库</a>}
-        <a id="nav-sim" className="nav-sim" href="./simulator.html" onClick={e=>enter(e.currentTarget.id)}>进入仿真<ArrowUpRight size={15}/></a>
       </nav>
     </div></header>
     <main id="top" className="wrap">

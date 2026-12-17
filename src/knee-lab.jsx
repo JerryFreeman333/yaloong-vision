@@ -80,7 +80,7 @@ function Lab(){
   const a=screen==='work'?active.current:null;
   const leg=a?.leg||(mode==='exam'?'RF':'LF'),stage=a?.stage||'kit';
   const inspection=['inspect','repair','done'].includes(stage);
-  const viewState={...initialView,leg,mode:a?.mode||mode,phase:stage==='repair'?'inspect':stage,selected,part,flipped:stage==='seat'&&pose.face==='back',slot:pose.slot,lateral:pose.lateral,tilt:pose.tilt,
+  const viewState={...initialView,leg,repairing:stage==='repair',positioning:!!(pose.face||pose.slot),mode:a?.mode||mode,phase:stage==='repair'?'inspect':stage,selected,part,flipped:stage==='seat'&&pose.face==='back',slot:pose.slot,lateral:pose.lateral,tilt:pose.tilt,
     holes:(a?(inspection?a.inspection.holes:a.holes):[]).map(s=>['empty','preloaded','tight'].indexOf(s))};
   const jumpStage=()=>{setPose(zeroPose());setSelected(null);setPart(null);rail.current?.scrollTo({top:0});};
   const resume=()=>{const v=loadDraft()||draft;if(v){active.current=v;jumpStage();setFeedback(null);setScreen('work');}};
@@ -128,7 +128,7 @@ function Lab(){
       <div className="station-grid"><section className="model-card" aria-label="装配模型" ref={stageArea}>
         <div className="view-header"><div><i/> {side}装配工位 {busy&&<span role="status">· 正在执行</span>}</div><button title="全屏工位" aria-label="全屏工位" onClick={()=>{if(document.fullscreenElement)document.exitFullscreen()?.catch(()=>{});else stageArea.current?.requestFullscreen?.()?.catch(()=>{});}}><Maximize2 size={16}/></button></div>
         <Cad state={viewState} animating={busy} onHole={n=>{if(!motionLock.current)setSelected(n);}} onPart={p=>{if(!motionLock.current)setPart(p);}} api={api} onDrawing={openDrawing} onFailure={setViewFailed}/>
-        <div className="view-bar"><div className="camera-buttons">{[['overview','全件',Box],['part','安装面',Layers],['holes','孔位',Crosshair]].map(([key,title,Icon])=><button key={key} onClick={()=>api.current?.focus(key)}><Icon size={14}/>{title}</button>)}</div>
+        <div className="view-bar"><div className="camera-buttons">{[['overview','全件',Box],['tray','零件托盘',Layers],['part','安装面',Layers],['holes','孔位',Crosshair]].map(([key,title,Icon])=><button key={key} onClick={()=>api.current?.focus(key)}><Icon size={14}/>{title}</button>)}</div>
           <span><RotateCw size={13}/> 拖动旋转 · 滚轮缩放</span></div></section>
         <aside className="work-card" ref={rail}>{a?<fieldset className="station-actions" disabled={busy||viewFailed&&!a.submittedAt}><Actions key={a.id} {...{a,run,selected,onSelect:setSelected,pose,setPose,onPart:setPart,feedback,openDrawing,nextDemo}} download={()=>exportAttempt(a)} onMenu={menu}/></fieldset>:<>
           <Intro {...{mode,setMode,student,setStudent,draft,onBegin:()=>{if(draft&&!draft.submittedAt)setConfirm(true);else launch(mode);},onResume:resume,onDrawing:openDrawing,onDemo:()=>launch('demo')}}/>

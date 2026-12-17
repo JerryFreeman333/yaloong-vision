@@ -326,6 +326,122 @@
 +  await new Promise(resolve => server.close(resolve));
 +  await rm(profile,{recursive:true,force:true});
 +}
+--- /dev/null
++++ b/qa/course-tray.mjs
+@@ -0,0 +1,113 @@
++import assert from 'node:assert/strict';
++import path from 'node:path';
++import {existsSync} from 'node:fs';
++import {pathToFileURL} from 'node:url';
++import {chromium} from 'playwright-core';
++import {OrthographicCamera,Vector3} from 'three';
++
++if (!process.argv[2]) throw new Error('Usage: node qa/course-tray.mjs <wrist-classroom.html>');
++const url=pathToFileURL(path.resolve(process.argv[2])).href;
++const localChrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
++const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || (existsSync(localChrome)?localChrome:undefined),args:['--enable-unsafe-swiftshader']});
++
++try {
++  for(const [width,height,touch] of [[1200,820,false],[390,760,true]]) {
++    const context=await browser.newContext({viewport:{width,height},hasTouch:touch,offline:true});
++    const page=await context.newPage();
++    const errors=[];
++    page.on('pageerror',e=>errors.push(e.message));
++    page.on('request',r=>{if (/^(https?|file):/.test(r.url()) && r.url()!==url) errors.push(r.url());});
++    await page.goto(url);await page.locator('body[data-ready=true]').waitFor();
++    const work=page.locator('#render-host canvas'),dialog=page.locator('#course-part-view'),canvas=dialog.locator('canvas');
++    const key=id=>page.locator('[data-wc-key="'+id+'"]');
++    const record=()=>page.evaluate(()=>localStorage.getItem('axis-lab/wt01/1/practice'));
++    const choices=page.getByLabel('工位与托盘实物');
++    const press=async(...ids)=>{for(const id of ids) await key(id).click();};
++    const frames=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
++    async function openPart(id) {
++      await choices.selectOption(id);await key('view-item').focus();await page.keyboard.press('Enter');
++      await dialog.waitFor();await frames();assert.equal(await canvas.count(),1);
++    }
++    async function closePart() {
++      if(touch) await dialog.locator('[data-part-close]').tap();else await page.keyboard.press('Escape');
++      await dialog.waitFor({state:'hidden'});await frames();assert.equal(await work.count(),1);
++    }
++    const location=async(id,where)=>assert.ok((await choices.locator('option[value="'+id+'"]').innerText()).includes(where));
++    // Project the real servo centre through the default workcell camera and tap its body.
++    const stored=await record();
++    await work.scrollIntoViewIfNeeded();const rect=await work.boundingBox();
++    const aspect=rect.width/rect.height, h=Math.max(101,253/aspect);
++    const camera=new OrthographicCamera(-h*aspect/2,h*aspect/2,h/2,-h/2,.5,1800);
++    const target=new Vector3(32,-4,0);
++    camera.position.copy(new Vector3(.61,.40,1).normalize().multiplyScalar(210).add(target));
++    camera.lookAt(target);camera.updateMatrixWorld();
++    const hit=new Vector3(59,-4,3).project(camera);
++    const x=rect.x+(hit.x+1)*rect.width/2,y=rect.y+(1-hit.y)*rect.height/2;
++    if(touch) await page.touchscreen.tap(x,y);else await page.mouse.click(x,y);
++    await dialog.waitFor();await frames();
++    assert.match(await dialog.locator('h2').innerText(),/舵机/);
++    const original=await canvas.screenshot();
++    await page.keyboard.press('ArrowRight');await frames();
++    assert.ok(!original.equals(await canvas.screenshot()),'keyboard rotation changes geometry');
++    const rotated=await canvas.screenshot();
++    if(touch) await dialog.locator('[data-part-near]').tap();else await dialog.locator('[data-part-near]').click();
++    await frames();assert.ok(!rotated.equals(await canvas.screenshot()),'zoom changes geometry');
++    const start=await canvas.screenshot(), box=await canvas.boundingBox();
++    const cx=box.x+box.width*.5, cy=box.y+box.height*.55;
++    if(touch) {
++      const cdp=await context.newCDPSession(page);
++      const send=(type,points)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:points});
++      await send('touchStart',[{x:cx,y:cy,id:1}]);
++      await send('touchMove',[{x:cx+32,y:cy-19,id:1}]);
++      await send('touchEnd',[]);await frames();
++      const afterTurn=await canvas.screenshot();
++      assert.ok(!start.equals(afterTurn),'one finger should rotate the isolated part');
++      await send('touchStart',[{x:cx-18,y:cy,id:1},{x:cx+18,y:cy,id:2}]);
++      await send('touchMove',[{x:cx-31,y:cy,id:1},{x:cx+31,y:cy,id:2}]);
++      await send('touchEnd',[]);await frames();
++      assert.ok(!afterTurn.equals(await canvas.screenshot()),'pinch should zoom the isolated part');
++      await cdp.detach();
++    } else {
++      await page.mouse.move(cx,cy);await page.mouse.down();
++      await page.mouse.move(cx+45,cy-19,{steps:8});await page.mouse.up();
++      await frames();const afterTurn=await canvas.screenshot();
++      assert.ok(!start.equals(afterTurn),'mouse drag should rotate the isolated part');
++      await page.mouse.wheel(0,-100);await frames();
++      assert.ok(!afterTurn.equals(await canvas.screenshot()),'wheel should zoom the isolated part');
++    }
++    await closePart();assert.equal(await record(),stored);
++    await location('servo','托盘');
++    async function exerciseInventory() {
++      const progress=await record();
++      const ids=await choices.locator('option').evaluateAll(opts=>opts.map(o=>o.value));
++      assert.equal(new Set(ids).size,ids.length);
++      for(const id of ids) {await openPart(id);await closePart();}
++      assert.equal(await record(),progress,'inspection must not edit the work order');
++    }
++    await exerciseInventory();
++    await openPart('servo');await dialog.locator('[data-part-use]').click();
++    await key('count').selectOption('4');await press('confirm');await location('servo','安装导向');
++    await exerciseInventory();await press('face-mount','orientation-forward','confirm');
++    await exerciseInventory();await press('depth-1','depth-2','depth-3','confirm');
++    await location('servo','工位');await location('tool-hex','托盘');await exerciseInventory();
++    await openPart('tool-hex');await dialog.locator('[data-part-use]').click();
++    assert.equal((JSON.parse(await record())).tool,'hex');
++    for(let i=0;i<4;i++) {
++      await location('screw-'+i,'托盘');await openPart('screw-'+i);await dialog.locator('[data-part-use]').click();
++      assert.equal(JSON.parse(await record()).selectedHole,i);await press('place');
++      await location('screw-'+i,'工位');
++      if(i===0) {
++        await press('rework','remove');await location('screw-0','托盘');await press('place');
++        await page.reload();await page.locator('body[data-ready=true]').waitFor();
++        await location('screw-0','工位');await location('screw-1','托盘');
++      }
++      await press('tighten');
++    }
++    await press('confirm');await exerciseInventory();
++    await press('prediction-output','jog','observation-fixed','confirm');
++    await exerciseInventory();
++    assert.equal(await page.locator('.wc-hole[data-state=unknown]').count(),4,'exam specimen concealed until learners check holes');
++    assert.deepEqual(errors,[]);console.log('PASS',width,height,'physical picking, isolated orbit/zoom, all six stages, tray transfers, rework/reload and preserved work order.');
++    await context.close();
++  }
++} finally {await browser.close();}
 --- a/src/course-doc.css
 +++ b/src/course-doc.css
 @@ -1,5 +1,5 @@
@@ -422,17 +538,42 @@
 +  delete result.savedAt;
 +  return result;
 +}
+--- a/src/course-panel.css
++++ b/src/course-panel.css
+@@ -99,3 +99,16 @@
+   .wc-head,.wc-body { padding-block: 13px; }
+   .wc-brief { margin-bottom: 12px; }
+ }
++
++#course-part-view { padding:0; width:min(760px,calc(100% - 24px)); background:#eaf0e5; }
++.part-view-head, .part-view-controls { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:12px 16px; }
++.part-view-head { justify-content:space-between; }
++.part-view-head h2 { margin:0; font-size:20px; }
++#course-part-view button { border:1px solid #99a98e; border-radius:4px; background:#f9fbf6; color:#293d26; padding:7px 12px; min-height:34px; }
++#course-part-view [data-part-use] { margin-left:auto; background:#334c31; color:white; }
++.part-view-host { width:100%; height:clamp(160px,48dvh,460px); background:#24302e; }
++.part-view-host canvas { display:block; width:100%; height:100%; touch-action:none; }
++#part-view-help { margin:0; padding:0 16px 12px; color:#495944; font-size:12px; }
++.wc-items { display:flex; align-items:center; gap:6px; margin:10px 0; }
++.wc-items select { flex:1; min-width:0; }
++.wc-items button { padding-inline:9px; white-space:nowrap; }
 --- a/src/course-panel.js
 +++ b/src/course-panel.js
-@@ -37,7 +37,7 @@
+@@ -37,12 +37,12 @@
    return group;
  }
 
 -export function createCoursePanel({panel,bar,overlay,onAction,onMode,onNew,onExport,onView,onDemo,onReference}) {
-+export function createCoursePanel({panel,bar,overlay,onAction,onMode,onNew,onExport,onBackup,onImport,onView,onDemo,onReference}) {
++export function createCoursePanel({panel,bar,overlay,onAction,onMode,onNew,onExport,onBackup,onImport,onInspect,onView,onDemo,onReference}) {
    panel.classList.add('course-console');
    bar.classList.add('course-strip');
    overlay.classList.add('course-hud');
+   let activeId, previousStep, state, meta;
+-  let draft = '', confirmNew = false;
++  let draft = '', confirmNew = false, itemId='servo';
+   const openDetails = new Set();
+
+   function cmd(label, action, value, className) {
 @@ -221,6 +221,14 @@
      details.append(row);
      if (confirmNew) details.append(el('p','wc-warning','开启新工单将替换本模式当前现场。可以先导出记录。'));
@@ -448,9 +589,19 @@
      if (confirmNew) details.append(button('保留当前工单','cancel-new',() => {confirmNew=false;render(state,meta);},'wc-link'));
      return details;
    }
-@@ -276,8 +284,22 @@
+@@ -275,9 +283,32 @@
+     } else {
        body.append(results());
      }
++    const inventory=el('div','wc-items'),items=el('select','wc-select');
++    items.setAttribute('aria-label','工位与托盘实物');
++    for(const {id,name,location} of meta.items) {
++      const option=el('option','',name+' · '+location);option.value=id;items.append(option);
++    }
++    if (meta.items.some(item=>item.id===itemId)) items.value=itemId;
++    items.onchange=()=>{itemId=items.value;};
++    inventory.append(items,button('查看实物','view-item',()=>onInspect(items.value)));
++    body.append(inventory);
      body.append(manage());
 -    const persistence = el('small',meta.saved === false?'wc-save wc-save-warn':'wc-save', meta.saved === false?'本机存档不可用，请导出记录。':'进度保存在当前浏览器');
 -    body.append(persistence);
@@ -473,6 +624,129 @@
      panel.append(body);
 
      const progress = el('ol','wc-progress');
+--- /dev/null
++++ b/src/course-part-view.js
+@@ -0,0 +1,120 @@
++import * as T from 'three';
++import {createInspectionMaterials} from './inspection-metal.js';
++import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
++
++// Borrow the workcell's canvas and renderer so the detail view needs no second WebGL context.
++export function createPartView(view, onReturn) {
++  const dialog = document.querySelector('#course-part-view');
++  const host = dialog.querySelector('.part-view-host');
++  const title = dialog.querySelector('h2');
++  const use = dialog.querySelector('[data-part-use]');
++  const renderer = view.renderer, canvas = renderer.domElement;
++  const finishes=createInspectionMaterials(renderer);
++  const originalHost = canvas.parentElement;
++  const originalLabel = canvas.getAttribute('aria-label');
++  const scene = new T.Scene();
++  scene.background = new T.Color(0x24302e);
++  scene.environment = view.scene.environment;
++  scene.environmentIntensity = .8;
++  scene.add(new T.HemisphereLight(0xfffaf0,0x839a97,1.8));
++  const lamp = new T.DirectionalLight(0xffffff,2.2);
++  lamp.position.set(3,5,4); scene.add(lamp);
++  const camera = new T.PerspectiveCamera(35,1,.01,3000);
++  const controls = new OrbitControls(camera);
++  controls.enablePan = false;
++  const size = new T.Vector2(), centre = new T.Vector3(), offset = new T.Vector3();
++  const spherical = new T.Spherical();
++  let model, radius, commit, opener, dirty, previousTouchAction;
++  controls.addEventListener('change', () => {dirty=true;});
++  function navigate(rotation, zoom, pitch=0) {
++    offset.copy(camera.position).sub(centre);
++    spherical.setFromVector3(offset);
++    spherical.theta += rotation;
++    spherical.phi = T.MathUtils.clamp(spherical.phi+pitch,.001,Math.PI-.001);
++    spherical.radius = T.MathUtils.clamp(spherical.radius * zoom, controls.minDistance, controls.maxDistance);
++    camera.position.copy(centre).add(offset.setFromSpherical(spherical));
++    controls.update(); dirty=true;
++  }
++  function dimensions() {
++    const w = Math.max(1,host.clientWidth), h = Math.max(1,host.clientHeight);
++    renderer.getSize(size);
++    if (size.x !== w || size.y !== h) {renderer.setSize(w,h,false);dirty=true;}
++    if (camera.aspect !== w/h) {camera.aspect=w/h;camera.updateProjectionMatrix();dirty=true;}
++  }
++  function fit() {
++    dimensions();
++    const halfAngle=Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,camera.aspect));
++    const distance=radius*1.12/Math.sin(halfAngle);
++    controls.minDistance=radius*.8;
++    controls.maxDistance=distance*4;
++    controls.target.copy(centre);
++    camera.position.set(.90,.50,1).normalize().multiplyScalar(distance).add(centre);
++    camera.near=radius*.008;camera.far=distance*10;camera.updateProjectionMatrix();
++    controls.update();dirty=true;
++  }
++  function close(apply = false) {
++    if (!dialog.open) return;
++    const callback = apply && commit;
++    commit=null;
++    controls.disconnect();
++    originalHost.append(canvas);
++    renderer.setSize(originalHost.clientWidth,originalHost.clientHeight,false);
++    canvas.setAttribute('aria-label',originalLabel);
++    canvas.style.touchAction=previousTouchAction;
++    scene.remove(model);model=null;
++    dialog.close();
++    onReturn();
++    if (callback) callback();
++    (opener?.isConnected ? opener : document.querySelector('[data-wc-key="view-item"]'))?.focus({preventScroll:true});
++  }
++  dialog.addEventListener('cancel', event=>{event.preventDefault();close();});
++  dialog.querySelector('[data-part-close]').onclick=()=>close();
++  use.onclick=()=>close(true);
++  dialog.querySelector('[data-part-left]').onclick=()=>navigate(-Math.PI/8,1);
++  dialog.querySelector('[data-part-right]').onclick=()=>navigate(Math.PI/8,1);
++  dialog.querySelector('[data-part-near]').onclick=()=>navigate(0,.8);
++  dialog.querySelector('[data-part-far]').onclick=()=>navigate(0,1.25);
++  dialog.querySelector('[data-part-fit]').onclick=fit;
++  dialog.addEventListener('keydown',event=>{
++    const action={ArrowLeft:[-Math.PI/8,1], ArrowRight:[Math.PI/8,1], ArrowUp:[0,1,-Math.PI/8], ArrowDown:[0,1,Math.PI/8], '+':[0,.8], '=':[0,.8], '-':[0,1.25]}[event.key];
++    if(action){event.preventDefault();navigate(...action);}
++  });
++  return {
++    get active(){return dialog.open;},
++    open(part, action, origin) {
++      if(dialog.open) return;
++      model = part.node.clone(true);
++      model.position.set(0,0,0);model.quaternion.identity();model.scale.set(1,1,1);
++      const annotations=[];
++      model.traverse(n=>{
++        if (n!==model && (!n.visible || n.userData.omitInDetail || n.userData.inspectionId && n.userData.inspectionId!==part.id)) annotations.push(n);
++      });
++      for(const node of annotations) node.removeFromParent();
++      model.traverse(mesh=>{
++        if(!mesh.isMesh) return;
++        const finish=material=>finishes.material(material,mesh,part.id);
++        mesh.material=Array.isArray(mesh.material)?mesh.material.map(finish):finish(mesh.material);
++      });
++      model.visible=true;
++      scene.add(model);
++      const bounds=new T.Box3().setFromObject(model,true);
++      bounds.getCenter(centre);radius=Math.max(.1,bounds.getSize(offset).length()/2);
++      commit=action?.run;opener=origin;
++      title.textContent=part.name;
++      use.hidden=!action;
++      if (action) use.textContent=action.label;
++      previousTouchAction=canvas.style.touchAction;
++      host.append(canvas);
++      canvas.setAttribute('aria-label',part.name+'三维实物');
++      dialog.showModal();
++      controls.connect(canvas);
++      fit();
++    },
++    close,
++    draw(resized){
++      dimensions();controls.update();
++      if(resized) dirty=true;
++      if(dirty){renderer.setRenderTarget(null);renderer.render(scene,camera);dirty=false;}
++    }
++  };
++}
 --- a/src/course-rules.js
 +++ b/src/course-rules.js
 @@ -322,3 +322,36 @@
@@ -511,6 +785,324 @@
 +  result.versions = {...versions};
 +  if (Number.isSafeInteger(s.savedAt) && s.savedAt > 0) result.savedAt = s.savedAt;
 +  return result;
++}
+--- a/src/course-stage.js
++++ b/src/course-stage.js
+@@ -1,6 +1,8 @@
+ import * as T from 'three';
+ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+ import { box, cylinder, group, plate, rectangle, roundHole, screw } from './geometry.js';
++import {createCourseTray} from './course-tray.js';
++import {createPartView} from './course-part-view.js';
+ import { canvasMap } from './surface.js';
+
+ // Coordinates belong to the instructional fixture. Viewed from the output end,
+@@ -52,6 +54,7 @@
+
+ function tag(parent,text,anchor,end,height,accent=false) {
+   const labelGroup = group(parent,'Callout '+text);
++  labelGroup.userData.omitInDetail=true;
+   pathLine(labelGroup,[anchor,end],accent?0xb2d58c:0x82998c);
+   const sprite=textPlate(text,height,accent);
+   sprite.position.set(...end);
+@@ -81,9 +84,9 @@
+   scene.add(key,fill);
+   const floor = new T.Mesh(new T.PlaneGeometry(2300,2300), finish(0x28342f,.04,.94));
+   floor.rotation.x=-Math.PI/2; floor.position.y=-28;
+-  scene.add(floor);
++  scene.add(floor);floor.position.y=-34;
+   const grid=new T.GridHelper(1200,100,0x64786b,0x51645b);
+-  grid.material.transparent=true;grid.material.opacity=.38;grid.position.y=-27.9;
++  grid.material.transparent=true;grid.material.opacity=.38;grid.position.y=-33.9;
+   scene.add(grid);
+   // Soft contact pools give depth while the stage shares the original renderer.
+   const shadowMap=canvasMap(128,128,(ctx,w,h)=>{
+@@ -112,6 +115,7 @@
+     recess:finish(0x151c1a,.12,.75), steel:finish(0xbcc8c1,.78,.29),
+     brass:finish(0xc59857,.64,.31), green:finish(0x91b76c,.35,.42)
+   };
++  for(const key of ['frame','dark','shoe','bright','steel','brass']) surface[key].userData.inspectMetal=true;
+   const shoe=group(scene,'Fixed wrist support');
+   const base=box(shoe,51,4.7,59,-39,-25.2,0,surface.dark,1.1);
+   base.userData.face='outer';
+@@ -164,7 +168,7 @@
+   const holePickMaterial = new T.MeshBasicMaterial({colorWrite:false,depthWrite:false});
+   const screwModels=holes.map(([y,z],i)=>{
+     const point=group(servo,'H'+(i+1),flangeX+1.8,y,z);
+-    point.userData.hole=i;
++    point.userData.hole=i;point.userData.omitInDetail=true;
+     cylinder(point,3.3,.4,.8,0,0,holePickMaterial,'x');
+     const head=group(point,'Independent socket screw');
+     const cap=screw(head,0,0,0,2.75,1,surface); cap.rotation.y=Math.PI/2;
+@@ -176,6 +180,7 @@
+     return {point,head,rim,note};
+   });
+
++  const rack=createCourseTray(scene,view.arm,shoe,servo,spindle,screwModels);
+   const canvas=view.renderer.domElement;
+   const camera=new T.OrthographicCamera(-90,90,55,-55,.5,1800);
+   const orbit=new OrbitControls(camera);
+@@ -183,8 +188,10 @@
+   orbit.minZoom=.53;orbit.maxZoom=3.8;orbit.maxPolarAngle=Math.PI*.53;
+   orbit.rotateSpeed=.62;orbit.panSpeed=.75;orbit.zoomSpeed=.82;
+   let active=false, dirty=true, state=null, preset='assembly';
++  let observedResize=-1;
+   let userMoved=false, lastWidth=0,lastHeight=0, lastStep=-1, jogTime=-1;
+   let tracked=null, previousTouchAction='';
++  const viewer=createPartView(view,()=>{orbit.enabled=active;dirty=true;});
+   const raycaster=new T.Raycaster(), cursor=new T.Vector2();
+   orbit.addEventListener('change',()=>{dirty=true;});
+   orbit.addEventListener('start',()=>{userMoved=true;});
+@@ -192,7 +199,7 @@
+     const aspect=Math.max(.1,lastWidth/Math.max(1,lastHeight));
+     const open=(state?.step??0)<3;
+     const span=preset==='output'?83:open?101:90;
+-    const width=preset==='output'?94:open?177:125;
++    const width=preset==='assembly'?253:preset==='output'?94:open?177:125;
+     const height=Math.max(span,width/aspect);
+     camera.top=height/2;camera.bottom=-height/2;
+     camera.right=height*aspect/2;camera.left=-camera.right;
+@@ -202,7 +209,7 @@
+     preset=Object.prototype.hasOwnProperty.call(vectors,name)?name:'assembly';
+     orbit.enableDamping=false;orbit.update();orbit.enableDamping=true;
+     const open=(state?.step??0)<3;
+-    orbit.target.set(preset==='output'?-11:open?2:-21,-1,0);
++    orbit.target.set(preset==='assembly'?32:preset==='output'?-11:open?2:-21,-4,0);
+     camera.position.copy(vectors[preset]).normalize().multiplyScalar(210).add(orbit.target);
+     camera.up.set(0,1,0);camera.zoom=1;
+     updateFrustum(); camera.lookAt(orbit.target);orbit.update();
+@@ -212,7 +219,7 @@
+   function sync(next) {
+     state=next;
+     const step=next.step;
+-    servo.position.x=step>=3?0:(3-next.depth)*gapPerStep;
++    servo.position.set(step===0?59:step>=3?0:(3-next.depth)*gapPerStep,step===0?-4:0,step===0?3:0);
+     servo.rotation.y=next.orientation==='reverse'?Math.PI:0;
+     servoShadow.position.x=servo.position.x;
+     guides.visible=(step===1||step===2)&&next.depth<3;
+@@ -221,11 +228,10 @@
+     outputName.visible=step===4;
+     fixedPlate.material=next.face==='mount'&&step===1?surface.green:surface.shoe;
+     base.material=next.face==='outer'&&step===1?surface.green:surface.dark;
+-    for(const [i,{point,head,rim,note}] of screwModels.entries()) {
++    const displayStates=next.holes.map((v,i)=>step===5 ? next.inspected[i]||'tight' : v);
++    rack.sync(next,displayStates);
++    for(const [i,{point,rim,note}] of screwModels.entries()) {
+       point.visible=step>=3;
+-      const showState=step===5 ? next.inspected[i]||'tight' : next.holes[i];
+-      head.visible=showState!=='empty';
+-      head.position.x=showState==='placed'?2.9:0;
+       rim.visible=(step===3||step===5)&&next.selectedHole===i;
+       note.visible=step===3||step===5;
+     }
+@@ -242,21 +248,26 @@
+     cursor.set(2*(event.clientX-rect.left)/rect.width-1,1-2*(event.clientY-rect.top)/rect.height);
+     raycaster.setFromCamera(cursor,camera);
+     scene.updateMatrixWorld(true);
+-    const hits=raycaster.intersectObjects([shoe,servo],true);
+-    for(const hit of hits) {
+-      let visible=true;
+-      for(let n=hit.object;n;n=n.parent) if(!n.visible) visible=false;
+-      if(!visible) continue;
+-      for(let n=hit.object;n;n=n.parent) {
+-        if(state.step===0 && n.userData.coursePart) return ['part',n.userData.coursePart];
+-        if(state.step===1 && n.userData.face) {
+-          const rear=n===fixedPlate && hit.face && hit.face.normal.z < -.7;
+-          return ['face',rear?'outer':n.userData.face];
++    const hits=raycaster.intersectObjects([shoe,servo,rack.tray],true);
++    for (const {object,face} of hits) {
++      let part,action,drag=false,hidden=false;
++      for(let n=object;n;n=n.parent) {
++        if(!n.visible){hidden=true;break;}
++        if(!part && n.userData.inspectionId) part=n.userData.inspectionId;
++        if(state.step===1 && n.userData.face && !action) {
++          const back=n===fixedPlate && face?.normal.z<-.7;
++          action=['face',back?'outer':n.userData.face];
+         }
+-        if(state.step===2 && n===servo) return ['depth',state.depth];
+-        if((state.step===3||state.step===5) && Number.isInteger(n.userData.hole)) return ['selectHole',n.userData.hole];
++        if ((state.step===3 || state.step===5) && Number.isInteger(n.userData.hole)) {
++          action=['selectHole',n.userData.hole];
++        }
++        if(state.step===2 && n===servo) drag=true;
+       }
+-      if(hit.object.isMesh) break;
++      if(hidden) continue;
++      if(part?.startsWith('screw-') && (state.step===3||state.step===5)) action=['selectHole',Number(part.slice('screw-'.length))];
++      if(!part && action?.[0]==='selectHole') part='screw-'+action[1];
++      if(part) return {part,action,drag};
++      if(object.isMesh) break;
+     }
+     return null;
+   }
+@@ -267,10 +278,11 @@
+     return new T.Vector2((target.x-origin.x)*lastWidth/2,(origin.y-target.y)*lastHeight/2);
+   }
+   function down(event) {
+-    if(!state||event.button!==0||!event.isPrimary) return;
++    if(viewer.active || !state || event.button!==0) return;
++    if(!event.isPrimary){if(tracked) tracked.hit=null;return;}
+     const hit=hitFor(event);
+     tracked={id:event.pointerId,x:event.clientX,y:event.clientY,hit};
+-    if(hit?.[0]==='depth') {
++    if(hit?.drag) {
+       const delta=dragStepVector();
+       if(delta.length()<6) return;
+       tracked.delta=delta; tracked.start=state.depth;
+@@ -280,18 +292,34 @@
+   function move(event) {
+     if(!tracked||event.pointerId!==tracked.id) return;
+     const dx=event.clientX-tracked.x,dy=event.clientY-tracked.y;
++    if(Math.hypot(dx,dy)>6) tracked.hit=null;
+     if(tracked.delta) {
+       const change=Math.round((dx*tracked.delta.x+dy*tracked.delta.y)/tracked.delta.lengthSq());
+       const depth=T.MathUtils.clamp(tracked.start+change,0,3);
+       if(depth!==state.depth) onAction('depth',depth);
+-    } else if(Math.hypot(dx,dy)>6) tracked.hit=null;
++    }
+   }
+   function release(event) {
+     if(!tracked||event.pointerId!==tracked.id) return;
+     const selected=tracked.hit;
+     if(canvas.hasPointerCapture(event.pointerId)&&tracked.delta) canvas.releasePointerCapture(event.pointerId);
+     tracked=null;orbit.enabled=true;
+-    if(event.type==='pointerup' && selected && selected[0]!=='depth') onAction(...selected);
++    if(event.type==='pointerup' && selected) inspect(selected.part,selected.action);
++  }
++
++  function inspect(id,action) {
++    const entry=rack.entries.get(id);
++    if(!active || !entry?.node.visible || viewer.active) return;
++    if(!action && id.startsWith('screw-') && (state.step===3||state.step===5)) action=['selectHole',Number(id.slice('screw-'.length))];
++    if(!action && id.startsWith('tool-') && (state.step===3||state.step===5)) action=['tool',id.slice('tool-'.length)];
++    if(!action && state.step===0 && ['servo','gear','link'].includes(id)) action=['part',id];
++    let command=null;
++    if(action) {
++      const labels={part:'选用此件',face:'选择此面',selectHole:'选择此孔',tool:'选用此工具'};
++      command={label:labels[action[0]],run:()=>onAction(...action)};
++    }
++    orbit.enabled=false;
++    viewer.open(entry,command,document.activeElement);
+   }
+
+   return {
+@@ -309,7 +337,7 @@
+     },
+     exit() {
+       if(!active) return;
+-      active=false;orbit.disconnect();orbit.enabled=false;
++      viewer.close();active=false;orbit.disconnect();orbit.enabled=false;
+       canvas.style.touchAction=previousTouchAction;
+       canvas.removeEventListener('pointerdown',down,true);
+       canvas.removeEventListener('pointermove',move,true);
+@@ -318,10 +346,16 @@
+       if(tracked?.delta && canvas.hasPointerCapture(tracked.id)) canvas.releasePointerCapture(tracked.id);
+       tracked=null;jogTime=-1;spindle.rotation.x=0;
+     },
+-    sync,setView,
++    sync,setView,inspect,
++    items(){return rack.visibleEntries().map(({id,name,location})=>({id,name,location}));},
+     jog() {if(state?.step===4 && state.jogged){jogTime=0;dirty=true;}},
+     draw(dt=0) {
+       if(!active) return;
++      // The base viewport also resizes this shared renderer after a layout change.
++      const resized=observedResize!==view.resizeRevision;
++      observedResize=view.resizeRevision;
++      if(viewer.active){viewer.draw(resized);return;}
++      if(resized) dirty=true;
+       if(lastWidth!==canvas.clientWidth || lastHeight!==canvas.clientHeight) {
+         lastWidth=canvas.clientWidth;lastHeight=canvas.clientHeight;updateFrustum();dirty=true;
+       }
+--- /dev/null
++++ b/src/course-tray.js
+@@ -0,0 +1,88 @@
++import * as T from 'three';
++import {box, cylinder, group} from './geometry.js';
++
++// One logical fastener has one mesh. It is reparented between its physical bin and its mating hole.
++export function createCourseTray(scene, arm, shoe, servo, spindle, screws) {
++  const bench = group(scene,'装配工作台');
++  const top = new T.MeshStandardMaterial({color:0x819089,metalness:.32,roughness:.7});
++  const rim = new T.MeshStandardMaterial({color:0x6e896d,metalness:.52,roughness:.46});
++  const liner = new T.MeshStandardMaterial({color:0x344542,metalness:.08,roughness:.86});
++  box(bench,231,5,121,36,-30.5,0,top,1.5);
++  const tray=group(bench,'零件托盘',78,-28,0);
++  box(tray,112,2,100,0,1,0,liner,1);
++  for(const z of [-50,50]) box(tray,113,5,2.5,0,2.5,z,rim,1);
++  for(const x of [-56,56]) box(tray,2.5,5,100,x,2.5,0,rim,1);
++  for(const z of [-17,27]) box(tray,110,3,1.5,0,2.8,z,rim,.6);
++  for(const x of [-27,0,27]) box(tray,1.5,3,21,x,2.8,38,rim,.6);
++
++  const entries = new Map();
++  function register(id,name,node) {
++    node.userData.inspectionId=id;
++    const entry={id,name,node,location:'工位'};
++    entries.set(id,entry);return entry;
++  }
++  register('fork','固定叉架',shoe);
++  register('servo','腕部舵机与安装法兰',servo);
++  register('output','腕部输出端',spindle);
++  screws.forEach(({head},i)=>register('screw-'+i,'H'+(i+1)+' 内六角螺钉',head));
++  function stock(id,name,nativeId,x,z,rx,rz) {
++    const item=arm.parts.find(part=>part.id===nativeId).node.clone(true);
++    item.position.set(0,0,0);item.scale.set(1,1,1);item.rotation.set(rx,0,rz);
++    const bounds=new T.Box3().setFromObject(item,true), centre=bounds.getCenter(new T.Vector3());
++    tray.add(item);item.position.set(x-centre.x,2-bounds.min.y,z-centre.z);
++    const entry=register(id,name,item);entry.location='托盘';
++    return item;
++  }
++  const gear=stock('gear','夹指齿轮','gear-left-front',35,3,Math.PI/2,0);
++  const link=stock('link','前臂连杆','forearm',0,-34,0,Math.PI/2);
++  const steel=new T.MeshStandardMaterial({color:0xc6c9c4,metalness:.72,roughness:.28});
++  steel.userData.inspectMetal=true;
++  const wrenchSteel=steel.clone();wrenchSteel.userData.inspectMetal='wrench';
++  const grip=new T.MeshStandardMaterial({color:0x36574f,roughness:.58});
++  function hexRod(parent,radius,length,x,z,horizontal) {
++    const rod=new T.Mesh(new T.CylinderGeometry(radius,radius,length,6),wrenchSteel);
++    rod.position.set(x,0,z);
++    if(horizontal) rod.rotation.z=Math.PI/2;
++    else rod.rotation.x=Math.PI/2;
++    parent.add(rod);
++  }
++  const hex=group(tray,'内六角扳手',-23,4,-31);
++  hexRod(hex,1.55,36,0,0,true);hexRod(hex,1.55,13,17,5.8,false);
++  const driver=group(tray,'十字旋具',28,5.7,-33);
++  cylinder(driver,3.4,17,-9,0,0,grip,'x');
++  cylinder(driver,1.15,20,8.7,0,0,steel,'x');
++  for (const angle of [0,Math.PI/2]) {
++    const tip=box(driver,3.3,2.4,.58,19,0,0,steel,.15);tip.rotation.x=angle;
++  }
++  const pliers=group(tray,'尖嘴钳',23,5,5);
++  for (const sign of [-1,1]) {
++    const handle=box(pliers,21,4.3,4.1,-10,0,sign*4.7,grip,1.5);
++    handle.rotation.y=sign*.29;
++    const jaw=box(pliers,15,2.8,2.5,7.1,0,sign*2.1,steel,.6);
++    jaw.rotation.y=sign*.19;
++  }
++  cylinder(pliers,3.2,3.8,0,.4,0,steel,'y');
++  for(const [id,name,node] of [['hex','内六角扳手',hex],['driver','十字旋具',driver],['pliers','尖嘴钳',pliers]]) {
++    register('tool-'+id,name,node).location='托盘';
++  }
++  function sync(s, displayStates) {
++    gear.visible=link.visible=s.step===0;
++    hex.visible=driver.visible=pliers.visible=s.step>=3 && s.step<=5;
++    entries.get('output').location=s.step===0?'托盘':s.step<3?'安装导向':'工位';
++    entries.get('servo').location=s.step===0?'托盘':s.step<3?'安装导向':'工位';
++    for(const [i,{head,point}] of screws.entries()) {
++      const inTray=s.step<3 || displayStates[i]==='empty';
++      entries.get('screw-'+i).location=inTray?'托盘':'工位';
++      if(inTray){
++        if(head.parent!==tray) tray.add(head);head.position.set(-41+27*i,5.2,38);head.rotation.set(0,-.42,0);
++      } else {
++        if(head.parent!==point) point.add(head);head.position.set(displayStates[i]==='placed'?2.9:0,0,0);head.rotation.set(0,0,0);
++      }
++      head.visible=true;
++    }
++  }
++  function visibleEntries() {
++    return [...entries.values()].filter(e=>e.node.visible);
++  }
++  return {tray,entries,visibleEntries,sync};
 +}
 --- a/src/course.js
 +++ b/src/course.js
@@ -570,7 +1162,7 @@
    function render(){
      stage.sync(state);
 -    panel.render(state,{view:currentView,saved});
-+    panel.render(state,{view:currentView,storage,notice});
++    panel.render(state,{view:currentView,storage,notice,items:stage.items()});
 +  }
 +  async function importDraft(file) {
 +    let next;
@@ -594,7 +1186,7 @@
      if(action==='jog' && state.jogged)stage.jog();
      save();render();
    }
-@@ -89,7 +82,7 @@
+@@ -89,24 +82,25 @@
      mode=next;
      const student=state.student;
      state=load(mode,student);
@@ -603,11 +1195,12 @@
      resetCamera();save();render();
    }
    function resetCamera(){currentView='assembly';stage.setView(currentView);}
-@@ -97,16 +90,17 @@
+   const references=createCourseReferences(byId('course-reference'));
    const panel=createCoursePanel({
      panel:byId('course-panel'),bar:byId('course-bar'),overlay:byId('course-overlay'),
-     onAction:action,onMode:setMode,
+-    onAction:action,onMode:setMode,
 -    onNew(student){state=newAttempt(mode,student);resetCamera();save();render();},
++    onAction:action,onMode:setMode,onInspect:id=>stage.inspect(id),
 +    onNew(student){notice='';state=newAttempt(mode,student);resetCamera();save();render();},
      onExport(){exportReport(state);},
 +    onBackup(){downloadDraft(state);},onImport:importDraft,
@@ -635,7 +1228,7 @@
      </header>
      <main class="workspace">
        <section class="simulation" aria-label="机械臂虚拟工作台">
-@@ -70,7 +70,7 @@
+@@ -70,12 +70,18 @@
            </div>
            <div id="parts-list" class="parts-list" role="group" aria-label="选择零件"></div>
          </section>
@@ -644,6 +1237,179 @@
        </aside>
      </main>
      <footer class="footer"><span><i></i> 本地仿真 <b>/</b> WEBGL 2</span><span>AX-25 <b>/</b> KINEMATICS <b>·</b> 01</span></footer>
+   </div>
+   <dialog id="reference-dialog"><div class="dialog-head"><div><div class="eyebrow">REFERENCE SET <b>/</b> 04</div><h2>四视图参考</h2></div><button class="dialog-close" id="references-close" title="关闭参考图" aria-label="关闭参考图">[[icon:x]]</button></div><div class="reference-grid" id="reference-grid"></div><p>几何尺寸、轴限位和指间距按照片比例估算，未经过实物标定。</p></dialog>
++  <dialog id="course-part-view" aria-labelledby="part-view-title" aria-describedby="part-view-help">
++    <div class="part-view-head"><h2 id="part-view-title">零件查看</h2><button type="button" data-part-close autofocus>返回工位</button></div>
++    <div class="part-view-host"></div>
++    <div class="part-view-controls"><button data-part-left aria-label="向左旋转">左旋</button><button data-part-right aria-label="向右旋转">右旋</button><button data-part-far aria-label="缩小零件">−</button><button data-part-near aria-label="放大零件">＋</button><button data-part-fit>复位</button><button data-part-use hidden></button></div>
++    <p id="part-view-help">拖动或按方向键旋转，滚轮或双指缩放。按 Esc 返回工位。</p>
++  </dialog>
+   <dialog id="course-reference" aria-labelledby="course-doc-title"><div class="dialog-head"><div><div class="eyebrow">WT-01 / 教学工装</div><h2 id="course-doc-title"></h2></div><button type="button" class="dialog-close" aria-label="关闭工艺资料">[[icon:x]]</button></div><div class="course-doc-body"></div></dialog>
+   <script>__BUNDLE__</script>
+ </body>
+--- /dev/null
++++ b/src/inspection-metal.js
+@@ -0,0 +1,159 @@
++import * as T from 'three';
++import {seedRandom} from './surface.js';
++
++const shared = new WeakMap();
++
++// A small filtered grain tile modulates the tool tracks. Their spacing and direction are in
++// part-local millimetres, including on the rig's rigidly batched geometry.
++function grainTile() {
++  const n=128, data=new Uint8Array(n*n*4), random=seedRandom(7813);
++  for(let y=0;y<n;y++) {
++    const band=random();
++    let drift=.5;
++    for(let x=0;x<n;x++) {
++      const i=4*(y*n+x);
++      drift=.86*drift+.14*random();
++      data[i]=255*(.43*band+.57*drift);
++      data[i+1]=255*drift;
++      data[i+2]=255*random(); data[i+3]=255;
++    }
++  }
++  const map=new T.DataTexture(data,n,n);
++  map.wrapS=map.wrapT=T.RepeatWrapping;
++  map.magFilter=T.LinearFilter;map.minFilter=T.LinearMipmapLinearFilter;
++  map.generateMipmaps=true;map.needsUpdate=true;
++  return map;
++}
++
++function inspectionResources(renderer) {
++  if(shared.has(renderer)) return shared.get(renderer);
++  // Finite soft boxes at different angles put both a bright and a dark reflection into a bevel.
++  const w=256,h=128, data=new Uint16Array(w*h*4);
++  const half=T.DataUtils.toHalfFloat;
++  const panels=[
++    [new T.Vector3(2.8,1.6,2.3).normalize(),.28,.88,4.7],
++    [new T.Vector3(-1.9,1.35,.35).normalize(),.53,.24,3.2],
++    [new T.Vector3(.18,.92,-2.7).normalize(),.16,.85,2.7]
++  ];
++  const up=new T.Vector3(0,1,0);
++  const lights=panels.map(([aim,width,height,power])=>{
++    const right=new T.Vector3().crossVectors(up,aim).normalize();
++    return {aim,right,vertical:new T.Vector3().crossVectors(aim,right),width,height,power};
++  });
++  const d=new T.Vector3();
++  for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
++    const lat=((y+.5)/h-.5)*Math.PI, lon=((x+.5)/w-.5)*Math.PI*2;
++    d.set(Math.cos(lat)*Math.cos(lon),Math.sin(lat),Math.cos(lat)*Math.sin(lon));
++    let light=.22+.32*Math.max(0,d.y)+.12*Math.max(0,-d.y);
++    for(const p of lights) {
++      const z=d.dot(p.aim);
++      if(z<=0)continue;
++      const u=Math.abs(d.dot(p.right))/(z*p.width),v=Math.abs(d.dot(p.vertical))/(z*p.height);
++      light+=p.power*(1-T.MathUtils.smoothstep(Math.max(u,v),.80,1.08));
++    }
++    const i=(y*w+x)*4;
++    data[i]=half(light);data[i+1]=half(light*.99);data[i+2]=half(light*.96);data[i+3]=half(1);
++  }
++  const hdr=new T.DataTexture(data,w,h,T.RGBAFormat,T.HalfFloatType);
++  hdr.mapping=T.EquirectangularReflectionMapping;hdr.needsUpdate=true;
++  const generator=new T.PMREMGenerator(renderer),probe=generator.fromEquirectangular(hdr);
++  hdr.dispose();generator.dispose();
++  const resources={environment:probe.texture,grain:grainTile()};
++  shared.set(renderer,resources);
++  return resources;
++}
++
++const rigMetal=new Set(['Graphite | exposed bevel','Black oxide | hardware','Satin stainless steel','Machined steel | chamfer','Brass | spacers']);
++
++// Cylinders retain their unrotated Y centre line and lathed end faces on the teaching fixture.
++// The imported rig gears have their wheel axis on local Z after rigid batching.
++function profile(material,mesh,partId) {
++  if(!material.userData.inspectMetal && !rigMetal.has(material.name))return null;
++  if(material.userData.inspectMetal==='wrench') return 'drawn';
++  if(mesh.geometry.type==='CylinderGeometry') return 'turnY';
++  if(partId==='gear'||partId.startsWith('gear-')) return 'turnZ';
++  if(mesh.parent?.name==='socket fastener' || mesh.parent?.name==='mount fastener') return 'turnZ';
++  if(mesh.geometry.type==='ExtrudeGeometry'||material.name==='Graphite | exposed bevel') return 'milled';
++  return 'brushed';
++}
++
++const grainFunctions=`
++uniform sampler2D inspectGrain;
++varying vec3 inspectPoint;
++varying vec3 inspectMeshNormal;
++
++float filteredTrack(float cycles) {
++  // Attenuate a groove before it aliases to a pixel-wide moving stripe.
++  float amplitude=1.0-smoothstep(0.16,0.55,fwidth(cycles));
++  return cos(cycles*6.2831853)*amplitude;
++}
++vec2 facePlane(vec3 p,vec3 n) {
++  vec3 a=abs(n);
++  if(a.x>a.y && a.x>a.z)return p.zy;
++  if(a.y>a.z)return p.xz;
++  return p.xy;
++}
++`;
++
++const projections={
++  brushed:'vec2 track=facePlane(inspectPoint,inspectMeshNormal); float cycles=track.y*4.7;',
++  drawn:'vec2 track=vec2(inspectPoint.y,inspectPoint.x+0.71*inspectPoint.z); float cycles=track.y*6.7;',
++  milled:`vec2 track=facePlane(inspectPoint,inspectMeshNormal);
++    // Overlapping passes across the flat and fine linear feed marks on the cut edge.
++    float crossFeed=length(vec2(track.x*0.85,track.y+56.0))-56.0;
++    float cycles=mix(track.y*5.3,crossFeed*3.3,smoothstep(.62,.9,abs(inspectMeshNormal.z)));`,
++  turnY:`float cap=smoothstep(.42,.88,abs(inspectMeshNormal.y));
++    vec2 track=vec2(inspectPoint.x+0.37*inspectPoint.z,mix(inspectPoint.y,length(inspectPoint.xz),cap));
++    float cycles=track.y*8.2;`,
++  turnZ:`float cap=smoothstep(.42,.88,abs(inspectMeshNormal.z));
++    vec2 track=vec2(inspectPoint.x+0.37*inspectPoint.y,mix(inspectPoint.z,length(inspectPoint.xy),cap));
++    float cycles=track.y*8.2;`
++};
++
++function applyFinish(copy,type,resources) {
++  copy.metalness=Math.max(.76,copy.metalness);
++  copy.roughness=T.MathUtils.clamp(copy.roughness*.92,.22,.35);
++  copy.envMap=resources.environment;
++  copy.envMapIntensity=1.13;
++  copy.customProgramCacheKey=()=> 'ax25-inspection-1-'+type;
++  copy.onBeforeCompile=shader=>{
++    shader.uniforms.inspectGrain={value:resources.grain};
++    shader.vertexShader=shader.vertexShader
++      .replace('#include <common>','#include <common>\nvarying vec3 inspectPoint;\nvarying vec3 inspectMeshNormal;')
++      .replace('#include <begin_vertex>',`#include <begin_vertex>
++        inspectPoint=position*vec3(length(modelMatrix[0].xyz),length(modelMatrix[1].xyz),length(modelMatrix[2].xyz));
++        inspectMeshNormal=normal;`);
++    shader.fragmentShader=shader.fragmentShader
++      .replace('#include <common>','#include <common>\n'+grainFunctions)
++      .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
++        ${projections[type]}
++        vec3 grain=texture2D(inspectGrain,track*vec2(.033,.24)).rgb-.5;
++        float cut=filteredTrack(cycles+.08*grain.g);
++        float grainHeight=0.0032*cut+0.023*grain.r;
++        roughnessFactor=clamp(roughnessFactor+.034*cut+.20*grain.r,.16,.57);
++        diffuseColor.rgb*=1.0+.022*cut+.14*grain.r;`)
++      .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
++        // Surface gradient in view space, independent of a mesh's atlas or tangent data.
++        vec3 dpX=dFdx(-vViewPosition), dpY=dFdy(-vViewPosition);
++        vec3 gx=cross(dpY,normal),gy=cross(normal,dpX);
++        float determinant=dot(dpX,gx);
++        normal=normalize(normal - sign(determinant)*(dFdx(grainHeight)*gx+dFdy(grainHeight)*gy)/max(abs(determinant),1e-7));`);
++  };
++}
++
++export function createInspectionMaterials(renderer) {
++  const caches=new Map();
++  return {
++    material(base,mesh,partId) {
++      const type=profile(base,mesh,partId);
++      if(!type)return base;
++      if(!caches.has(base)) caches.set(base,new Map());
++      const variants=caches.get(base);
++      if(!variants.has(type)){
++        const copy=base.clone();
++        applyFinish(copy,type,inspectionResources(renderer));variants.set(type,copy);
++      }
++      return variants.get(type);
++    }
++  };
++}
 --- a/src/main.js
 +++ b/src/main.js
 @@ -3,6 +3,7 @@
@@ -701,6 +1467,36 @@
 +  panel.querySelector('div').append(back);
 +  document.querySelector('.inspector')?.setAttribute('inert','');
 +});
+--- a/src/part-inspector.js
++++ b/src/part-inspector.js
+@@ -1,4 +1,5 @@
+ import * as T from 'three';
++import {createInspectionMaterials} from './inspection-metal.js';
+ import { createTeardown } from './teardown.js';
+
+ export function createPartInspector(view) {
+@@ -13,6 +14,7 @@
+
+   // Only the selected meshes receive inspection materials. The normal arm and
+   // model exports still use the shared finishes from the reference reconstruction.
++  const finishes=createInspectionMaterials(view.renderer);
+   const originals=new Map(), tints=new Map(), changedMeshes=new Map();
+   function original(material) { return originals.get(material) ?? material; }
+   function tint(material) {
+@@ -29,7 +31,12 @@
+     part?.node.traverse(mesh=>{
+       if(!mesh.isMesh)return;
+       changedMeshes.set(mesh,mesh.material);
+-      mesh.material=Array.isArray(mesh.material)?mesh.material.map(tint):tint(mesh.material);
++      const selectedFinish=material=>{
++        const result=finishes.material(tint(material),mesh,part.id);
++        originals.set(result,material);
++        return result;
++      };
++      mesh.material=Array.isArray(mesh.material)?mesh.material.map(selectedFinish):selectedFinish(mesh.material);
+     });
+     view.dirty();
+   }
 --- a/src/style.css
 +++ b/src/style.css
 @@ -75,3 +75,5 @@
@@ -733,7 +1529,17 @@
    renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.75));
    renderer.shadowMap.enabled=true; renderer.shadowMap.type=T.PCFSoftShadowMap;
    renderer.outputColorSpace=T.SRGBColorSpace; renderer.toneMapping=T.ACESFilmicToneMapping; renderer.toneMappingExposure=1.07;
-@@ -145,12 +156,7 @@
+@@ -113,7 +124,9 @@
+     camera.lookAt(controls.target);camera.updateProjectionMatrix();controls.update();dirty=true;
+   }
+   controls.addEventListener('start',()=>{userMoved=true;});
++  let resizeRevision=0;
+   function resize() {
++    resizeRevision++;
+     width=Math.max(1,Math.round(host.clientWidth));height=Math.max(1,Math.round(host.clientHeight));renderer.setSize(width,height,false);composer.setSize(width,height);
+     occlusion.setSize(Math.max(1,Math.round(width*.8)),Math.max(1,Math.round(height*.8)));
+     perspective.aspect=width/height;perspective.updateProjectionMatrix();
+@@ -145,12 +158,7 @@
    function download(blob,filename) {
      const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=filename;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
    }
@@ -745,5 +1551,5 @@
    function savePNG(){draw(true);renderer.domElement.toBlob(blob=>{if(blob)download(blob,'AX-25-render.png');},'image/png');}
    draw(true);
 -  return {arm,part,trace,scene,key,renderer,controls,draw,setView,setInspectionCamera,saveGLB,savePNG,dirty:()=>{dirty=true;},getCamera:()=>camera};
-+  return {arm,part,trace,scene,key,renderer,controls,draw,setView,setInspectionCamera,saveGLB:__CLASSROOM__ ? undefined : materialForExport => saveGLB(arm,materialForExport,download),savePNG,dirty:()=>{dirty=true;},getCamera:()=>camera};
++  return {arm,part,trace,scene,key,renderer,controls,get resizeRevision(){return resizeRevision;},draw,setView,setInspectionCamera,saveGLB:__CLASSROOM__ ? undefined : materialForExport => saveGLB(arm,materialForExport,download),savePNG,dirty:()=>{dirty=true;},getCamera:()=>camera};
  }

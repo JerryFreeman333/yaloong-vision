@@ -54,6 +54,15 @@ try {
   assert.equal(await page.locator('dialog').count(), 0);
   assert(!homeRequests.some(request => /\.glb|collision-v1|\/assets\/simulator-/.test(request)), 'gallery loaded simulation assets');
 
+  const simulator = page.getByRole('link', {name:'进入仿真', exact:true});
+  assert.equal(await simulator.count(), 1);
+  assert(await simulator.evaluate(link => link.parentElement === document.querySelector('#hero-course').parentElement &&
+    link.parentElement === document.querySelector('#hero-preview').parentElement));
+  await simulator.click();
+  await page.waitForURL(new URL('simulator.html', url).href);
+  await page.getByRole('link', {name:'返回图库', exact:true}).click();
+  await page.waitForFunction(() => document.activeElement?.id === 'nav-sim');
+
   await page.setViewportSize({width:390,height:760});
   async function roundTrip(id,viaPreview) {
     const item = features.find(f=>f.id===id);

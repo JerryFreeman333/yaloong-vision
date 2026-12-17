@@ -40,11 +40,11 @@
 开发机准备 Node.js 24、npm、Python 3.11 及以上版本，以及完整的腕部构建项目。下载官方嵌入式 Python 或首次填充 npm 缓存需要联网。学生机使用 ZIP 中的 Windows x64 Python。下面的命令从 BPX-Studio 目录执行。
 
 ```sh
-python3 tools/package_classroom.py build --version 2026.11.22-rc3 \
+python3 tools/package_classroom.py build --version 2026.11.22-rc5 \
   --wrist-source '../../亚龙机械臂虚仿/work' --output-dir '../课堂版发行'
 python3 tools/package_classroom.py verify \
-  '../课堂版发行/亚龙虚拟仿真-课堂版-2026.11.22-rc3-win-x64.zip' \
-  --version 2026.11.22-rc3 --sha256 9451d2c5c394238ed9e9a157ee0f6316201af19f114e13f2fadae8671ab30980
+  '../课堂版发行/亚龙虚拟仿真-课堂版-2026.11.22-rc5-win-x64.zip' \
+  --version 2026.11.22-rc5 --sha256 fbac0991b48cf46649c96fc088ae4c590d2b8d0e93ba23ce4b5eaed4739b11a9
 ```
 
 - `--python-zip` 可指定已缓存的官方 Windows x64 嵌入包。打包器先核对官方包和组件哈希，在隔离目录按两份 npm 锁文件安装、构建并校验成品。构建时请使用与发行版本对应的源码和 `tools/classroom/release-lock.json`。
@@ -65,8 +65,10 @@ python3 -B '/path/to/extracted-release/launcher/serve.py' --no-browser
 node tools/check_classroom.mjs '/path/to/extracted-release'
 node tools/check_classroom_rollback.mjs --releases '/path/to/previous-release' '/path/to/extracted-release'
 python3 tools/check_classroom_launcher.py
+node tools/check_inspection_finishes.mjs
 node tools/check_gallery.mjs http://127.0.0.1:5318/bpx/
 node tools/check_process_lab.mjs http://127.0.0.1:5318/bpx/
+node tools/check_assembly_tray.mjs http://127.0.0.1:5318/bpx/
 node tools/check_knee_lab.mjs http://127.0.0.1:5318/bpx/
 node tools/check_whole_lab.mjs http://127.0.0.1:5318/bpx/
 node tools/check_whole_recovery.mjs http://127.0.0.1:5318/bpx/
@@ -75,6 +77,8 @@ node tools/check_graphics_recovery.mjs http://127.0.0.1:5318/ retry
 ```
 
 在腕部工程的 `work` 目录可用 `node qa/course-browser.mjs '/path/to/extracted-release/site/wrist/index.html' --classroom` 验证六步工单，用 `node qa/course-recovery.mjs '/path/to/extracted-release/site/wrist/index.html'` 验证浏览器重启、旧版工单和草稿导入。设置 `WRIST_QA_REPORT_DIR` 可保留六步工单测试中的两种状态样例。
+
+`node qa/course-tray.mjs '/path/to/extracted-release/site/wrist/index.html'` 可复测腕部托盘的点选、旋转缩放，以及螺钉装入和返工后的数量。
 
 在校方允许 PowerShell 脚本的 Windows x64 学生机上，IT 可运行下列脚本核对真实 BAT、捆绑解释器、重复启动和重启。另用资源管理器双击一次，记录实际选用的浏览器及三维画面。脚本测量的是服务开始响应的时间。场景启动时间从双击起算，到学生可实际操作为止。
 

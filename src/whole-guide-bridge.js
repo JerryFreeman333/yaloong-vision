@@ -135,7 +135,6 @@ export function connectStation({procedures, describe, state, restore, stage, bus
     job={chapter:c.id,step:s,mode:m.mode,required,wire,history:[...history],preloaded:new Set(preloaded),
       candidates:makeCandidates(c,s),visual:'none',targetId:null};
     broadcast('init',m.requestId);
-    if(m.mode!=='exam')focus(job.step.roots[0]||job.wire?.sourceId);
   }
   function progress(cause){
     if(!job||!pending)return;
@@ -165,7 +164,7 @@ export function connectStation({procedures, describe, state, restore, stage, bus
     if(m.type==='hello'){parentPost('ready',{chapters});return;}
     if(!m.type?.startsWith?.('station-')&&!['select','focus','view','rollback'].includes(m.type))return;
     if(m.type==='view'){if(['iso','front','side','top'].includes(m.view))view(m.view);return;}
-    if(m.type==='focus'){if(job)focus(m.id||state().selectedId||job.step.roots[0]);return;}
+    if(m.type==='focus'){if(job)focus(m.id||state().selectedId);return;}
     if(m.type==='select'){if(job&&!busy()&&!pending&&(job.candidates.some(c=>c.id===m.id)||[...(job.wire?.sourceOptions||[]),...(job.wire?.targetOptions||[])].some(p=>p.id===m.id)))select(m.id);return;}
     if(m.type==='rollback'||m.type==='station-rollback'){
       if(job&&(!m.chapter||m.chapter===job.chapter)&&(!m.stepId||m.stepId===job.step.id)){

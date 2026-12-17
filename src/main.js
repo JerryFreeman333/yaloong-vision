@@ -7,6 +7,7 @@ import {applyFinish} from './finishes.js';
 import {createCollisionGuard} from './collisions.js';
 import {createDynamics} from './dynamics.js';
 import {createTray} from './tray.js';
+import {createAssemblyTray} from './assembly-tray.js';
 import {createSolidOverlay} from './solid-overlay.js';
 import {createPartSolids} from './part-solids.js';
 import {createArticulationGuard} from './articulation.js';
@@ -22,6 +23,7 @@ import {createProcedures} from './procedures.js';
 import {embeddedCourse,embeddedStation,connectCourse,connectStation,reportCourseFailure} from './whole-guide-bridge.js';
 import './whole-guide.css';
 import {createBenchPlacement,createCourseFixture} from './bench-placement.js';
+import {createGuideFraming} from './guide-framing.js';
 if (embeddedCourse || embeddedStation) document.documentElement.classList.add('whole-course-embedded');
 if (embeddedStation) document.documentElement.classList.add('process-station-embedded');
 
@@ -97,7 +99,7 @@ async function boot() {
   const limits={sway:kinematics.limits.roll,hip:kinematics.limits.hip,knee:kinematics.limits.knee};
   let courseBridge=null,stationJob=null;
   let stationAxes={lateralMm:0,tiltDeg:0};
-  let indexedBatteryPose=null,poseTravel=null;
+  let indexedBatteryPose=null,poseTravel=null,batteryInMotion=false;
   let inspectionLeaves=new Set();
   const preloadGapMm=2;
   let activeLeg='LF', mode='inspect', returnMode='inspect', guide=proc.snapshot(),selected=null;
@@ -127,6 +129,10 @@ async function boot() {
       const e=byMeshId.get(leaf);if(!e?.mesh.visible)continue;
       if(!e.mesh.geometry.boundingBox)e.mesh.geometry.computeBoundingBox();
       box.union(e.mesh.geometry.boundingBox.clone().applyMatrix4(e.mesh.matrixWorld));
+    }
+    if(box.isEmpty()) {
+      const stock=assemblyTray.worldBounds(id) || (proc.batteryMotion(id).pack && assemblyTray.worldBounds(pack));
+      if(stock)box.copy(stock);
     }
     if(!box.isEmpty())workshop.focus(box);
   }
@@ -200,13 +206,86 @@ async function boot() {
   const mountLegRoots = new Map(proc.chapters.find(c=>c.id==='mount').steps.filter(s=>s.role==='leg').map(s=>[s.leg,s.roots[0]]));
   const mountHardware=new Set(proc.chapters.find(c=>c.id==='mount').steps.filter(s=>s.role==='screw').flatMap(s=>s.roots));
   let parkedMountLegs = new Set(), legsOnCradles = new Set();
+  const assemblyTray=createAssemblyTray({scene,frame,entries:byMeshId,
+    openHandle:handleTransform(batteryDescription,1,new T.Matrix4()),
+    leavesFor:id=>id===controlBody?.id?controlModuleLeaves:proc.stageLeaves(id),
+    names:id=>{const row=nodes.get(id),leg=mech.legFor(id);return (leg?legNames[leg]+' · ':'')+display(row);},
+    isBusy:()=>movement.busy||Boolean(pendingPose||poseTravel)
+  });
+  const frameParts=createGuideFraming(workshop,entries);
+  let lastGuideShot=null,previewMechanics=null;
+  function framePose(targetPose,instant){
+    // A body lowering needs a whole-machine view. A raised foreleg needs its
+    // own linkage and the clearance below it at both ends of the movement.
+    const raised=targetPose==='liftRF'||guide.visual.pose==='liftRF';
+    const parts=entries.filter(e=>e.mesh.visible&&!e.battery.pack&&(!raised||mech.legFor(e.host)==='RF'));
+    previewMechanics??=createMechanics(assembly,kinematics);
+    const angles=poseAngles(targetPose);
+    const ground=previewMechanics.update(angles);
+    if(indexedBatteryPose && targetPose==='liftRF'){
+      previewMechanics.update(angles,{bodyMatrix:new T.Matrix4().makeTranslation(0,ground+56,0)});
+    }
+    frameParts(parts,{instant,approach:raised?new T.Vector3(-1,.2,.35):null,
+      at:(t,e,out)=>t===0?e.mesh.matrix:out.multiplyMatrices(previewMechanics.matrixFor(e.host),e.base)});
+  }
+  function frameGuideStep({id,force=false,instant=false,close=false}={}){
+    if(mode!=='guide'||benchPlacement?.dragging||(embeddedStation&&!stationJob))return;
+    const step=stationJob?.step||guide.step;
+    const endpoints=step&&(stationJob?.wire||proc.wireTargets(guide.chapter.id,step));
+    const exam=stationJob?.mode==='exam';
+    const inspecting=stationJob&&stationJob.history.length===stationJob.required;
+    if(!step||(!id&&(inspecting||(exam&&!selected)))){
+      const key=[guide.chapter.id,step?.id,inspecting?'inspection':'overview'].join('/');
+      if(force||lastGuideShot!==key){
+        lastGuideShot=key;
+        const inspected=inspecting&&!exam ? [...stationJob.step.roots,...(endpoints?[endpoints.sourceId,endpoints.targetId]:[])] : [];
+        if(inspected.length)frameParts(inspected.flatMap(k=>partEntities(k,true)),{instant});
+        else workshop.fit('iso',0,instant);
+      }
+      return;
+    }
+    const roots=stationJob?step.roots.filter(k=>!stationJob.history.includes(k)):guide.targetRootIds;
+    const chosen=roots.find(k=>k===selected||proc.leaves(k).includes(selected));
+    const pickedWire=endpoints&&[endpoints.sourceId,endpoints.targetId].includes(selected);
+    const wireId=endpoints&&(pickedSource?endpoints.targetId:pickedWire?selected:endpoints.sourceId);
+    const nextRoot=roots.find(k=>!stationJob?.preloaded.has(k))||roots[0];
+    const target=id||(exam?selected:wireId||chosen||nextRoot);
+    const stock=target&&(assemblyTray.worldBounds(target)||(proc.batteryMotion(target).pack&&assemblyTray.worldBounds(pack)));
+    const key=[step.id,target,stock?'pickup':'work',stationJob?.preloaded.has(target),wireId].join('/');
+    if(!force&&lastGuideShot===key)return;
+    lastGuideShot=key;
+    if(step.effect?.pose){framePose(step.effect.pose,instant);return;}
+    if(!target)return;
+    if(close&&stock){focusPart(target);return;}
+    let parts=partEntities(target,true);
+    const shot={instant,pickup:stock,extras:stock?assemblyTray.obstaclesExcept(target):[],surface:Boolean(endpoints)};
+    if(step.stage&&step.roots.includes(target)&&roots.includes(target)){
+      // Only this operation's leaves move; preinstalled hardware on an
+      // assembly can have separate installation steps of its own.
+      if(activeTarget===target&&heldRoots.size)parts=[...heldRoots.keys()].map(k=>byMeshId.get(k));
+      const preloaded=stationJob?.preloaded.has(target);
+      shot.at=(t,e,out)=>{
+        if(t===1)return fitted(e,out);
+        return preloaded?translateAlongScrew(target,fitted(e,out),preloadGapMm):stagePose(target,e,out);
+      };
+      shot.approach=direction(target).transformDirection(frame.matrixWorld);
+    }else if(step.effect?.handleOpen!==undefined || step.effect?.batteryOut!==undefined){
+      const h=Number(step.effect.handleOpen??viewHandle),b=Number(step.effect.batteryOut??viewPull);
+      shot.curved=h!==viewHandle;
+      shot.at=(t,e,out)=>packOffset(out,T.MathUtils.lerp(viewHandle,h,t),T.MathUtils.lerp(viewPull,b,t),e);
+    }else if(endpoints&&!exam&&!pickedWire&&!pickedSource&&!id){
+      shot.source=partEntities(endpoints.sourceId,true);
+      parts=partEntities(endpoints.targetId,true);
+    }
+    frameParts(parts,shot);
+  }
   function configureStage(){
     staged=new Set();heldRoots=new Map();outside=new Set();
     if(mode==='guide'){
       staged=new Set(guide.visual.stagedIds);
       const evaluating=stationJob && (stationJob.step.id!==guide.step?.id || stationJob.history.length===stationJob.required);
       if(guide.step?.stage && !evaluating){
-        activeTarget=guide.targetRootIds.includes(selected)?selected:guide.targetRootIds.find(k=>proc.leaves(k).includes(selected))||guide.targetRootIds[0];
+        activeTarget=guide.targetRootIds.includes(selected)?selected:guide.targetRootIds.find(k=>proc.leaves(k).includes(selected))||null;
         if(activeTarget){
           const future=new Set(proc.preview('next',{selectedId:activeTarget,confirmed:true}).state.visual.stagedIds);
           for(const id of proc.stageLeaves(activeTarget))if(staged.has(id)&&!future.has(id))heldRoots.set(id,activeTarget);
@@ -236,6 +315,9 @@ async function boot() {
           (guide.chapter.id==='mount' && e.battery.pack))outside.add(e.id);
       }
     }
+    const held=new Set(activeTarget?[activeTarget]:[]);
+    if(guide.chapter.id==='battery' && (batteryInMotion || proc.batteryMotion(selected).pack))held.add(pack);
+    assemblyTray.update(mode==='guide'&&(!embeddedStation||stationJob)?guide:null,mode==='guide'?stationJob:null,held);
     detached=mode==='guide'?[...new Set([...staged,...outside])]:proc.detachedLeafIds;
     jig=mode==='guide'?guide.chapter.id!=='battery':proc.detachedIds.some(needsStand);
     standLift=mode!=='guide'&&proc.detachedIds.some(id=>footByPart.has(id))?footServiceLift:.012;
@@ -255,7 +337,7 @@ async function boot() {
       const parked = embeddedCourse && mode==='guide' && guide.chapter.id==='mount' && parkedMountLegs.has(mech.legFor(e.host));
       // Trunk fasteners belong to the mounting step, not to the waiting leg.
       const looseLeg = parked && (!e.fastener || !mountHardware.has(e.id));
-      mesh.visible=!outside.has(e.id) && (!staged.has(e.id)||!!held||looseLeg);
+      mesh.visible=!assemblyTray.displayedLeaves.has(e.id) && !outside.has(e.id) && (!staged.has(e.id)||!!held||looseLeg);
       if(!mesh.visible)continue;
       if(mode!=='guide' && freeLeaf.has(e.id)){
         const owner=freeLeaf.get(e.id);const parked=free.get(owner);
@@ -278,7 +360,7 @@ async function boot() {
     }
     for(const [id,f] of free){if(mode==='guide'||tray.has(id))f.grip.hide();else f.grip.show(f.entities);}
     if(mode==='guide'&&activeTarget)gripper.show([...heldRoots.keys()].map(id=>byMeshId.get(id)));else gripper.hide();
-    if(mode==='guide' && guide.chapter.id==='battery' && viewPull>.8 && !activeTarget)gripper.show(partEntities(pack,true));
+    if(mode==='guide' && guide.chapter.id==='battery' && viewPull>.8 && !activeTarget && !assemblyTray.contains(pack))gripper.show(partEntities(pack,true));
   }
   const nowMatrices=es=>new Map(es.map(e=>[e.id,e.mesh.matrix.clone()]));
   function fittedMap(es){return new Map(es.map(e=>[e.id,fitted(e)]));}
@@ -288,14 +370,20 @@ async function boot() {
   function begin(config){
     if(movement.busy||pendingPose)return false;
     blockers=[];styleSelections();
+    if(mode==='guide'){
+      const parts=config.ids.map(id=>byMeshId.get(id));
+      frameParts(parts,{instant:true,seatAt:config.seatAt,curved:config.kind==='handle'||config.kind==='screw',
+        at:(t,e,out)=>config.at(t,e.id,out)});
+      lastGuideShot=null;
+    }
     return movement.start({...config,floorY,cancelled:()=>{config.onRollback?.();refresh(false);courseBridge?.rolledBack?.();}});
   }
   function finishGuide(direction){
     const result=direction==='prev'?{state:proc.previous()}:proc.advance({selectedId:selected,confirmed:true});
-    guide=result.state;selected=null;refresh(true);
+    guide=result.state;selected=null;refresh(true,!embeddedStation);
     courseBridge?.progress(direction);
   }
-  function refresh(clearAlignment=false){
+  function refresh(clearAlignment=false,adjustCamera=true){
     guide=proc.snapshot();
     if(mode==='guide'){
       viewHandle=Number(guide.visual.handleOpen);viewPull=Number(guide.visual.batteryOut);
@@ -345,11 +433,13 @@ async function boot() {
           : {id:wire.sourceId,label:'取线束'};
       }else if(s?.kind==='part'){
         const id=picked?selected:guide.targetRootIds[0];
-        marker={id,label:picked?(s.role==='screw'?'旋入此孔':s.stage?'装入此处':action):(s.stage?'拿取零件':'选择工件'),
+        const trayAnchor=assemblyTray.anchor(id)||(proc.batteryMotion(id).pack&&assemblyTray.anchor(pack));
+        marker={id,trayAnchor:!picked&&trayAnchor,label:picked?(s.role==='screw'?'旋入此孔':s.stage?'装入此处':action):(s.stage?'拿取零件':'选择工件'),
           install:picked,seat:picked&&s.stage,draggable:!picked&&!!s.stage};
       }
       benchPlacement.configure(marker);
     }
+    if(adjustCamera)frameGuideStep();
   }
   let showSolids=false;
   function inspectSolids(){
@@ -389,11 +479,12 @@ async function boot() {
   function guideAction(dir){
     if(movement.busy||pendingPose||poseTravel)return;
     if(dir==='next' && wire && !(pickedSource&&pickedSocket)){ui.status('请先取线束，再点选目标接口。');return;}
-    if(dir==='restart'){proc.reset();selected=null;goals=poseAngles();physics=dynamics.reset();refresh(true);return;}
+    if(dir==='restart'){proc.reset();selected=null;lastGuideShot=null;goals=poseAngles();physics=dynamics.reset();refresh(true);return;}
     const preview=proc.preview(dir,{selectedId:selected,confirmed:true});
     if(!preview.ok){const message=preview.message||'已经是第一步';ui.status(message);courseBridge?.failed?.(message);return;}
     const next=preview.state,prev=guide;
     const commit=()=>finishGuide(dir);
+    if(prev.visual.pose!==next.visual.pose)framePose(next.visual.pose,true);
     if(indexedBatteryPose&&prev.visual.pose!==next.visual.pose){
       const target=poseAngles(next.visual.pose);
       const hit=articulation.check(indexedBatteryPose.angles,target,{bodyMatrix:indexedBatteryPose.body});
@@ -406,7 +497,12 @@ async function boot() {
     const dh=Number(next.visual.handleOpen)-viewHandle,dp=Number(next.visual.batteryOut)-viewPull;
     if(dh||dp){
       const es=partEntities(pack,true).filter(e=>!dh||e.battery.handle),h=viewHandle,b=viewPull;
-      begin({ids:es.map(e=>e.id),kind:dh?'handle':'battery',grip:!dh,segments:dh?16:1,
+      // Undo can start from a tray-bound pack without a fresh selection. Hand the
+      // physical mesh to the fixture until the motion commits or rolls back.
+      batteryInMotion=true;
+      configureStage();paint();
+      begin({ids:es.map(e=>e.id),kind:dh?'handle':'battery',grip:!dh,segments:dh?16:1,seatAt:dp>0?0:1,
+        onRollback(){batteryInMotion=false;},
         progress:(t,dt)=>{
           if(indexedBatteryPose)return; // The course jig holds all four linkages during insertion.
           const insertion=b+t*dp;
@@ -415,7 +511,8 @@ async function boot() {
           workshop.setContacts?.(physics.contacts);station.update(physics);
         },
         approachError:dp && !next.visual.batteryOut?{id:pack,...alignment()}:null,
-        at:(t,id,out)=>packOffset(out,h+t*dh,b+t*dp,byMeshId.get(id)),label:dh?'转动电池把手':'沿导槽移动电池',commit});
+        at:(t,id,out)=>packOffset(out,h+t*dh,b+t*dp,byMeshId.get(id)),label:dh?'转动电池把手':'沿导槽移动电池',
+        commit(){batteryInMotion=false;commit();}});
       return;
     }
     const future=new Set(next.visual.stagedIds),past=new Set(prev.visual.stagedIds);
@@ -430,7 +527,7 @@ async function boot() {
     const from=inserting?stage:seated,to=inserting?seated:stage;
     const dock=fittingRoute(from,to,screw,directionVec.length(),inserting);
     const at=screw?(t,k,out)=>applyAlignment(dock(t,k,out),directionVec,inserting?1-t:t):dock;
-    begin({ids:es.map(e=>e.id),kind:screw?'screw':'part',at,label:inserting?'夹具送入零件':'沿安装路径退出',
+    begin({ids:es.map(e=>e.id),kind:screw?'screw':'part',at,seatAt:inserting?1:0,label:inserting?'夹具送入零件':'沿安装路径退出',
       approachError:inserting&&screw?{id,...alignment()}:null,commit});
   }
   // The individual battery station uses the manual's three fixture positions.
@@ -657,15 +754,16 @@ async function boot() {
     if(next===mode)return;
     if(maneuver){ui.setMode(mode);ui.status('动作结束后可切换模式。');return;}
     if(movement.busy||pendingPose){ui.setMode(mode);ui.status('请先完成当前操作或退回起点。');return;}
-    afterLanding=null;station.feedback();blockers=[];selected=null;ui.select(null);inspectSolids();
+    afterLanding=null;lastGuideShot=null;station.feedback();blockers=[];selected=null;ui.select(null);inspectSolids();
     if(next==='explode'){
+      assemblyTray.update(null,null,new Set());
       returnMode=mode;savedExplosion=new Map(entries.map(e=>[e.id,{matrix:e.mesh.matrix.clone(),visible:e.mesh.visible}]));
       mode=next;gripper.hide();workshop.setContacts?.([]);for(const f of free.values())f.grip.hide();
       explode=0;explodeGoal=0;ui.setExplode(0);styleSelections();return;
     }
     if(mode==='explode'){mode=returnMode;explode=0;for(const e of entries){const p=savedExplosion.get(e.id);e.mesh.matrix.copy(p.matrix);e.mesh.visible=p.visible;}savedExplosion=null;workshop.fit('iso',0);}
     const prior=mode;
-    mode=next;stopGait();
+    mode=next;workshop.setAssemblyView(mode==='guide');stopGait();
     if(prior==='guide'||mode==='guide'){
       goals=poseAngles(mode==='guide'?guide.visual.pose:'stand');
       physics=dynamics.reset();resetWalkReadout();
@@ -738,7 +836,10 @@ async function boot() {
       case 'remove':case 'restore':freeAction(p.id,action==='restore');break;
     }
   };
-  workshop.onPick(entries.map(e=>e.mesh),id=>{
+  const modelMeshes=entries.map(e=>e.mesh);
+  workshop.onPick(()=>modelMeshes.concat(assemblyTray.pickables),(id,object)=>{
+    if(object?.userData.trayStock){assemblyTray.open(object.userData.trayStock,workshop.renderer.domElement);return;}
+
     if(mode==='guide'&&id){
       const stationWire=stationJob?.wire;
       let roots=guide.targetRootIds;
@@ -794,11 +895,7 @@ async function boot() {
     focusButton.className='focus-part';
     focusButton.type='button';
     focusButton.textContent='近看当前零件';
-    function focusCurrent(){
-      const id=wire?(pickedSource?wire.targetId:wire.sourceId):
-        guide.targetRootIds.includes(selected)?selected:guide.targetRootIds[0];
-      if(id)focusPart(id);
-    }
+    function focusCurrent(){frameGuideStep({force:true,close:true});}
     focusButton.onclick=focusCurrent;
     panel.querySelector('.step-card').after(focusButton);
     const hooks={procedures:proc,
@@ -806,12 +903,13 @@ async function boot() {
       state:()=>({selectedId:selected}),
       restore(chapter,history){
         if(!proc.restoreGuide(chapter,history))return false;
-        guide=proc.snapshot();selected=null;blockers=[];wireStep=null;
+        guide=proc.snapshot();selected=null;blockers=[];wireStep=null;lastGuideShot=null;stationJob=null;
         goals=poseAngles(guide.visual.pose);physics=dynamics.reset();
-        station.feedback();ui.status('');syncSliders();refresh(true);
+        station.feedback();ui.status('');syncSliders();
         if(chapter==='battery') setBatteryFixture(goals,guide.visual.pose==='liftRF'?56:0);
         else indexedBatteryPose=null;
-        workshop.fit('iso',0,true);
+        refresh(true,false);
+        if(!embeddedStation)frameGuideStep({force:true,instant:true});
         panel.inert=embeddedStation;
         return true;
       },
@@ -827,13 +925,7 @@ async function boot() {
           refresh();workshop.invalidate();
         },
         align(lateralMm,tiltDeg){stationAxes={lateralMm,tiltDeg};},
-        focus(id){
-          if(id)focusPart(id);
-          else if(stationJob?.step.leg){
-            const leg=assembly.nodes.find(n=>n.name.includes(legNames[stationJob.step.leg]+'组件'));
-            if(leg)focusPart(leg.id);
-          }
-        },
+        focus:id=>frameGuideStep({id,force:true,close:true}),
         step:dir=>dir==='commit'?finishGuide('next'):guideAction(dir),
         rollback(){if(!movement.busy)return false;movement.rollback();return true;},
         driveScrew:driveStationScrew

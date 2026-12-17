@@ -2,6 +2,7 @@ import {Box3,BoxGeometry,Group,Matrix4,Mesh,MeshStandardMaterial,Quaternion,Vect
 
 export function toolHead(frame) {
   const group=new Group();group.name='装配夹爪';group.visible=false;frame.add(group);
+  group.userData.assemblyFixture=true;
   const mat=new MeshStandardMaterial({color:0x505a61,metalness:.72,roughness:.36});
   const pads=new MeshStandardMaterial({color:0x443f38,roughness:.72});
   const build=(material)=>{const m=new Mesh(new BoxGeometry(1,1,1),material);group.add(m);return m;};

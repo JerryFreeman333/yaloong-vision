@@ -58,6 +58,23 @@ try {
   await page.getByRole('dialog').locator('img').evaluate(image => image.decode());
   await page.getByRole('button', {name:'关闭工艺图'}).click();
   const work = page.frameLocator('iframe');
+  const inventory = work.getByRole('combobox', {name:'托盘待装零件'});
+  await inventory.waitFor();
+  const firstPart = await inventory.locator('option:checked').textContent();
+  await work.getByRole('button', {name:'查看零件'}).click();
+  const inspector = page.getByRole('dialog', {name:firstPart});
+  const canvas = inspector.locator('canvas');
+  const imageHash = async () => createHash('sha256').update(await canvas.screenshot()).digest('hex');
+  await canvas.press('Home');
+  const front = await imageHash();
+  await canvas.press('ArrowRight');
+  const turned = await imageHash();
+  assert.notEqual(turned, front, '旋转应改变零件图像');
+  await canvas.press('=');
+  assert.notEqual(await imageHash(), turned, '放大应改变零件图像');
+  await inspector.getByRole('button', {name:'返回装配'}).click();
+  assert.equal(await inventory.locator('option:checked').textContent(), firstPart);
+  await page.locator('.wc-cellfoot').getByText(/本章已完成 0 \/ /).waitFor();
   await work.locator('.bench-pick').click();
   await work.locator('.bench-place').click();
   const progress = page.locator('.wc-cellfoot').getByText(/本章已完成 1 \/ /);
@@ -86,7 +103,7 @@ try {
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);
   assert.deepEqual(missing, []);
-  console.log('PASS · '+status.version+' · '+site.length+' 个站点文件逐项通过 HTTP 哈希校验，六个 BPX 入口、两课往返、工艺图、首件安装、腕部续做均通过。课程外部请求 0，HTTP 错误 0。');
+  console.log('PASS · '+status.version+' · '+site.length+' 个站点文件逐项通过 HTTP 哈希校验，六个 BPX 入口、两课往返、工艺图、托盘零件旋转缩放、首件安装、腕部续做均通过。课程外部请求 0，HTTP 错误 0。');
 } finally {
   await browser.close();
 }

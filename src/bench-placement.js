@@ -29,6 +29,7 @@ export function createBenchPlacement({frame, workshop, entriesFor, fitted, pick,
     if (!event.isPrimary || event.button !== 0) return;
     suppressClick = false;
     if (!current?.draggable) return;
+    workshop.stopCamera();
     drag = {pointer:event.pointerId, id:current.id, x:event.clientX, y:event.clientY, moving:false};
     marker.setPointerCapture(event.pointerId);
   };
@@ -101,8 +102,9 @@ export function createBenchPlacement({frame, workshop, entriesFor, fitted, pick,
       } else pose.copy(mesh.matrix);
       box.union(partBox.copy(mesh.geometry.boundingBox).applyMatrix4(pose));
     }
-    if (box.isEmpty()) {current=null;return;}
-    box.getCenter(anchor);
+    if (action.trayAnchor) anchor.copy(action.trayAnchor);
+    else if (!box.isEmpty()) box.getCenter(anchor);
+    else {current=null;return;}
     guide.visible = Boolean(action.seat);
   }
   function update(busy) {
@@ -117,7 +119,7 @@ export function createBenchPlacement({frame, workshop, entriesFor, fitted, pick,
       marker.style.top = ((1-point.y)*.5*canvas.clientHeight)+'px';
     }
   }
-  return {configure,update};
+  return {configure,update,get dragging(){return Boolean(drag);}};
 }
 
 
@@ -125,6 +127,7 @@ export function createBenchPlacement({frame, workshop, entriesFor, fitted, pick,
 // are taken from the lower faces of the displayed CAD kit, in its mm frame.
 export function createCourseFixture(frame, workshop, floorY, rails, feet, modelPose) {
   const jig=new Group();
+  jig.userData.assemblyFixture=true;
   frame.add(jig);
   const metal=new MeshStandardMaterial({color:0x6d7774,metalness:.65,roughness:.4});
   const rubber=new MeshStandardMaterial({color:0x282e2a,roughness:.82});
